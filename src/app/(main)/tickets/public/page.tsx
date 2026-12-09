@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
 import { requireAuth } from '@/lib/supabase/auth';
+import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
 import { StatusFilter } from '@/components/features/tickets/StatusFilter';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
+import { FollowedByMeFilter } from './FollowedByMeFilter';
 import { CategorySelect } from '@/components/features/tickets/CategorySelect';
 import { parseCategoryParam } from '@/lib/filters/category-param';
 import { toQuery } from '@/lib/utils/query-string';
@@ -15,7 +17,7 @@ export default async function PublicTicketsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAuth();
+  const user = await requireAuth();
   const supabase = await createServerClient();
 
   const params = await searchParams;
@@ -23,18 +25,22 @@ export default async function PublicTicketsPage({
   const search = (params.q as string) ?? '';
   const requestedPage = Math.max(1, parseInt((params.page as string) ?? '1', 10) || 1);
   const category = parseCategoryParam(params.category);
+  const followedByMe = params.followed === '1';
 
   const { data: categories } = await supabase.from('categories').select('id, name').order('name');
 
   // Build query — public tickets only
   let query = supabase
     .from('tickets')
-    .select('id, title, slug, status, updated_at, category:categories(name)', { count: 'exact' })
+    .select('id, title, slug, status, created_at, updated_at, category:categories(name), ticket_followers()', { count: 'exact' })
     .eq('is_private', false)
     .order('updated_at', { ascending: false });
 
   // Product (category) filter (#120)
   if (category) query = query.eq('category_id', category);
+  if (followedByMe) {
+    query = query.eq('ticket_followers.user_id', user.id).not('ticket_followers', 'is', null);
+  }
 
   // Status filter
   if (statusFilter === 'active') {
@@ -68,6 +74,7 @@ export default async function PublicTicketsPage({
   if (statusFilter !== 'all') linkParams.status = statusFilter;
   if (search) linkParams.q = search;
   if (category) linkParams.category = category;
+  if (followedByMe) linkParams.followed = '1';
 
   const ticketsForList = (tickets ?? []).map((t) => {
     const cat = Array.isArray(t.category) ? t.category[0] : t.category;
@@ -86,25 +93,17 @@ export default async function PublicTicketsPage({
         </Link>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-4">
-        <StatusFilter
-          current={statusFilter}
-          basePath="/tickets/public"
-          searchParams={linkParams}
-        />
-
-        <form method="get" action="/tickets/public" className="flex flex-wrap gap-2 flex-1 max-w-2xl">
-          {statusFilter !== 'all' && (
-            <input type="hidden" name="status" value={statusFilter} />
-          )}
-          <CategorySelect categories={categories ?? []} current={category} />
-          <input
-            type="search"
-            name="q"
-            defaultValue={search}
-            placeholder="Search public tickets…"
-            className="flex-1 form-input"
-            aria-label="Search public tickets"
+      <form method="get" action="/tickets/public" className="mb-4 space-y-3">
+        {statusFilter !== 'all' && (
+          <input type="hidden" name="status" value={statusFilter} />
+        )}
+        {followedByMe && <input type="hidden" name="followed" value="1" />}
+        {category && <input type="hidden" name="category" value={category} />}
+        <div className="flex flex-wrap gap-2 max-w-2xl">
+          <TicketSearchField
+            label="Search public tickets"
+            search={search}
+            clearHref={`/tickets/public${toQuery({ ...linkParams, q: '' })}`}
           />
           <button
             type="submit"
@@ -112,18 +111,39 @@ export default async function PublicTicketsPage({
           >
             Search
           </button>
-          {search && (
-            <Link
-              href={`/tickets/public${toQuery({ status: statusFilter !== 'all' ? statusFilter : '', category })}`}
-              className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700"
-            >
-              Clear
-            </Link>
-          )}
-        </form>
-      </div>
+        </div>
 
-      <TicketList tickets={ticketsForList} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <StatusFilter
+            current={statusFilter}
+            basePath="/tickets/public"
+            searchParams={linkParams}
+          />
+          <CategorySelect
+            categories={categories ?? []}
+            current={category}
+            basePath="/tickets/public"
+            searchParams={linkParams}
+          />
+          <FollowedByMeFilter checked={followedByMe} />
+        </div>
+      </form>
+
+      <form id="public-tickets-followed-filter" method="get" action="/tickets/public">
+        {Object.entries(linkParams).filter(([name]) => name !== 'followed').map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
+        {!followedByMe && <input type="hidden" name="followed" value="1" />}
+      </form>
+
+      {ticketsForList.length > 0 ? (
+        <TicketList tickets={ticketsForList} showRelativeTime />
+      ) : (
+        <div className="py-12 text-center">
+          <h2 className="text-lg font-semibold text-gray-900">Nothing found</h2>
+          <p className="mt-1 text-sm text-gray-600">Try changing the query or filters</p>
+        </div>
+      )}
 
       <Pagination
         currentPage={currentPage}

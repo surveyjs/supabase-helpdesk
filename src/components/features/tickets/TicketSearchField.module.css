@@ -1,0 +1,9 @@
+.clear {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+}
+
+input:placeholder-shown + .clear {
+  visibility: hidden;
+}

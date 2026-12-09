@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
 import { requireAuth } from '@/lib/supabase/auth';
+import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
 import { StatusFilter } from '@/components/features/tickets/StatusFilter';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
@@ -49,7 +50,7 @@ export default async function MyTicketsPage({
   const searchTerms = search.trim() ? search.trim().split(/\s+/).join(' & ') : '';
   type ListedTicket = {
     id: number; title: string; slug: string; status: string; updated_at: string;
-    creator_name?: string; category_name?: string | null;
+    created_at?: string; creator_name?: string; category_name?: string | null;
   };
   const categoryName = (c: { name: string } | { name: string }[] | null | undefined) =>
     (Array.isArray(c) ? c[0]?.name : c?.name) ?? null;
@@ -62,7 +63,7 @@ export default async function MyTicketsPage({
     if (isTeamView) {
       let query = supabase
         .from('tickets')
-        .select('id, title, slug, status, updated_at, category:categories(name), creator:profiles!tickets_creator_id_fkey(display_name)', { count: 'exact' })
+        .select('id, title, slug, status, created_at, updated_at, category:categories(name), creator:profiles!tickets_creator_id_fkey(display_name)', { count: 'exact' })
         .order('updated_at', { ascending: false })
         .in('creator_id', teamMemberIds);
       if (category) query = query.eq('category_id', category);
@@ -80,6 +81,7 @@ export default async function MyTicketsPage({
           title: t.title,
           slug: t.slug,
           status: t.status,
+          created_at: t.created_at,
           updated_at: t.updated_at,
           creator_name: creator?.display_name ?? 'Unknown',
           category_name: categoryName(t.category),
@@ -88,7 +90,7 @@ export default async function MyTicketsPage({
     } else {
       let query = supabase
         .from('tickets')
-        .select('id, title, slug, status, updated_at, category:categories(name)', { count: 'exact' })
+        .select('id, title, slug, status, created_at, updated_at, category:categories(name)', { count: 'exact' })
         .order('updated_at', { ascending: false })
         .eq('creator_id', user.id);
       if (category) query = query.eq('category_id', category);
@@ -104,6 +106,7 @@ export default async function MyTicketsPage({
         title: t.title,
         slug: t.slug,
         status: t.status,
+        created_at: t.created_at,
         updated_at: t.updated_at,
         category_name: categoryName(t.category),
       }));
@@ -162,28 +165,19 @@ export default async function MyTicketsPage({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-4">
-        <StatusFilter
-          current={statusFilter}
-          basePath="/tickets"
-          searchParams={isTeamView ? { ...linkParams } : linkParams}
-        />
-
-        <form method="get" action="/tickets" className="flex flex-wrap gap-2 flex-1 max-w-2xl">
-          {statusFilter !== 'all' && (
-            <input type="hidden" name="status" value={statusFilter} />
-          )}
-          {isTeamView && (
-            <input type="hidden" name="view" value="team" />
-          )}
-          <CategorySelect categories={categories ?? []} current={category} />
-          <input
-            type="search"
-            name="q"
-            defaultValue={search}
-            placeholder="Search tickets…"
-            className="flex-1 form-input"
-            aria-label="Search tickets"
+      <form method="get" action="/tickets" className="mb-4 space-y-3">
+        {statusFilter !== 'all' && (
+          <input type="hidden" name="status" value={statusFilter} />
+        )}
+        {isTeamView && (
+          <input type="hidden" name="view" value="team" />
+        )}
+        {category && <input type="hidden" name="category" value={category} />}
+        <div className="flex flex-wrap gap-2 max-w-2xl">
+          <TicketSearchField
+            label="Search tickets"
+            search={search}
+            clearHref={`/tickets${toQuery({ view: isTeamView ? 'team' : '', status: statusParam, category })}`}
           />
           <button
             type="submit"
@@ -191,23 +185,28 @@ export default async function MyTicketsPage({
           >
             Search
           </button>
-          {search && (
-            <Link
-              href={`/tickets${toQuery({ view: isTeamView ? 'team' : '', status: statusParam, category })}`}
-              className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700"
-            >
-              Clear
-            </Link>
-          )}
-        </form>
+          <Link
+            href="/tickets/new"
+            className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+          >
+            Create Ticket
+          </Link>
+        </div>
 
-        <Link
-          href="/tickets/new"
-          className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-        >
-          New Ticket
-        </Link>
-      </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <StatusFilter
+            current={statusFilter}
+            basePath="/tickets"
+            searchParams={linkParams}
+          />
+          <CategorySelect
+            categories={categories ?? []}
+            current={category}
+            basePath="/tickets"
+            searchParams={linkParams}
+          />
+        </div>
+      </form>
 
       <div className="mb-4">
         <Link
@@ -218,7 +217,7 @@ export default async function MyTicketsPage({
         </Link>
       </div>
 
-      <TicketList tickets={ticketsForList} showCreator={isTeamView} />
+      <TicketList tickets={ticketsForList} showCreator={isTeamView} showRelativeTime />
 
       <Pagination
         currentPage={currentPage}

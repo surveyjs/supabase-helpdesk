@@ -18,8 +18,23 @@ export function useBulkSelect() {
   return ctx;
 }
 
-export function BulkSelectProvider({ children }: { children: ReactNode }) {
+export function BulkSelectProvider({
+  visibleTicketIds,
+  children,
+}: {
+  visibleTicketIds: number[];
+  children: ReactNode;
+}) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [previousVisibleTicketIds, setPreviousVisibleTicketIds] = useState(visibleTicketIds);
+
+  if (visibleTicketIds !== previousVisibleTicketIds) {
+    // Reconcile before rendering the toolbar so its actions only target visible tickets.
+    setPreviousVisibleTicketIds(visibleTicketIds);
+    const visibleIds = new Set(visibleTicketIds);
+    const remainingIds = new Set([...selectedIds].filter((id) => visibleIds.has(id)));
+    if (remainingIds.size !== selectedIds.size) setSelectedIds(remainingIds);
+  }
 
   const toggleId = useCallback((id: number) => {
     setSelectedIds((prev) => {

@@ -134,7 +134,7 @@ test.describe('Subscription Tiers', () => {
   test('agent dashboard shows tier filter when tiers exist', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
     // Expand the consolidated Views & Filters panel
     await openViewsFilters(page);
@@ -147,7 +147,7 @@ test.describe('Subscription Tiers', () => {
   test('agent dashboard shows tier badge for tiered users', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
     // At least one tier badge should be visible (Alice has Enterprise tier from seed)
     const badges = page.getByTestId('tier-badge');
@@ -158,7 +158,7 @@ test.describe('Subscription Tiers', () => {
   test('tier filter filters tickets by tier', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent?tier=none');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
     await expect(page).toHaveURL(/tier=none/);
   });

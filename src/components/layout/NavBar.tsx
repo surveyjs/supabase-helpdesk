@@ -30,9 +30,12 @@ export default async function NavBar() {
   // Top-level navigation (desktop bar and mobile menu)
   const navLinks: { href: string; label: string }[] = [];
   // Regular users see "My Tickets" in top nav; agents/admins get it in the user menu instead
-  if (user && !isAgent) navLinks.push({ href: '/tickets', label: 'My Tickets' });
+  if (user && !isAgent) {
+    navLinks.push({ href: '/tickets', label: 'My Tickets' });
+    navLinks.push({ href: '/tickets/public', label: 'Public Tickets' });
+  }
   if (isAgent) {
-    navLinks.push({ href: '/agent', label: 'Agent Dashboard' });
+    navLinks.push({ href: '/agent', label: 'Dashboard' });
     navLinks.push({ href: '/reports', label: 'Reports' });
     navLinks.push({ href: '/kb/manage', label: 'Manage Articles' });
   }

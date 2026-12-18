@@ -10,6 +10,7 @@ import {
   createdRange,
   isAllStatusSelected,
   normalizeStoredDefinition,
+  ticketUrgencyValues,
   type TicketFilterData,
   type TicketFilterDefinition,
 } from '@/lib/filters/ticket-filter';
@@ -126,11 +127,17 @@ export async function getAgentTickets(filters: AgentTicketFilters): Promise<{
   const pageSize = await getAgentDashboardPageSize();
   const currentPage = Math.max(1, parseInt(filters.page ?? '1', 10) || 1);
 
-  // If searching all post bodies, find matching ticket IDs first (§8.14)
-  // Agent search is deeper than user search — searches ALL posts, not just original
+  const search = filters.q?.trim() ?? '';
+  const ticketNumber = /^#?\s*0*([0-9]+)$/.exec(search)?.[1];
+  // Keep the ID as a string to avoid rounding PostgreSQL bigint values.
+  if (ticketNumber && (ticketNumber.length > 19 || BigInt(ticketNumber) > BigInt('9223372036854775807'))) {
+    return { tickets: [], total: 0, pageSize };
+  }
+
+  // Agent text search covers all posts, not just the original post (§8.14).
   let matchingTicketIds: number[] | null = null;
-  if (filters.q?.trim()) {
-    const searchTerm = `%${filters.q.trim()}%`;
+  if (search && !ticketNumber) {
+    const searchTerm = `%${search}%`;
     // Search all post bodies via ILIKE (covers all posts, not just original)
     const { data: matchingPosts } = await supabase
       .from('posts')
@@ -165,10 +172,12 @@ export async function getAgentTickets(filters: AgentTicketFilters): Promise<{
     .select(
       'id, title, slug, status, urgency, severity, is_private, created_at, updated_at, creator_id, creator_display_name, creator_email, creator_team_name, creator_tier_key, creator_tier_display_name, creator_tier_color, creator_tier_icon, creator_tier_active, agent_display_name, assigned_agent_id, type_name, category_name, post_count, last_user_activity_at, last_agent_activity_at, custom_fields',
       { count: 'exact' },
-    );
+    )
+    .is('merged_into_id', null);
 
-  // Search filter: restrict to matching ticket IDs
-  if (matchingTicketIds !== null) {
+  if (ticketNumber) {
+    query = query.eq('id', ticketNumber);
+  } else if (matchingTicketIds !== null) {
     query = query.in('id', matchingTicketIds);
   }
 
@@ -184,8 +193,9 @@ export async function getAgentTickets(filters: AgentTicketFilters): Promise<{
   }
 
   // Priority filters
-  if (filters.urgency && ['low', 'medium', 'high', 'critical'].includes(filters.urgency)) {
-    query = query.eq('urgency', filters.urgency);
+  const urgency = ticketUrgencyValues(filters.urgency);
+  if (urgency.length > 0) {
+    query = query.in('urgency', urgency);
   }
   if (filters.severity && ['low', 'medium', 'high', 'critical'].includes(filters.severity)) {
     query = query.eq('severity', filters.severity);

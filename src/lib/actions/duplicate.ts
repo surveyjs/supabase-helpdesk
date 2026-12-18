@@ -11,57 +11,45 @@ async function requireAgentRole() {
   if (!user) redirect('/login');
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, role')
+    .select('id, role, is_blocked')
     .eq('id', user.id)
     .single();
-  if (!profile || !['agent', 'admin'].includes(profile.role)) {
+  if (!profile || profile.is_blocked || !['agent', 'admin'].includes(profile.role)) {
     throw new Error('Forbidden');
   }
   return { supabase, user, profile };
 }
 
-export async function markAsDuplicate(formData: FormData): Promise<void> {
+export async function markAsDuplicate(formData: FormData): Promise<{ error?: string }> {
   const { supabase, user } = await requireAgentRole();
-
   const ticketId = Number(formData.get('ticket_id'));
   const originalTicketId = Number(formData.get('original_ticket_id'));
+  const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+  if (!validId(ticketId) || !validId(originalTicketId) || ticketId === originalTicketId) {
+    return { error: 'Choose a different ticket as the original.' };
+  }
 
-  if (!ticketId || !originalTicketId || ticketId === originalTicketId) return;
+  const [{ data: ticket, error: ticketError }, { data: original, error: originalError }] = await Promise.all([
+    supabase.from('tickets').select('id, slug, merged_into_id, duplicate_of_id').eq('id', ticketId).maybeSingle(),
+    supabase.from('tickets').select('id, merged_into_id, duplicate_of_id').eq('id', originalTicketId).maybeSingle(),
+  ]);
+  if (ticketError || originalError) return { error: 'Could not verify the tickets. Try again.' };
+  if (!ticket || ticket.merged_into_id) return { error: 'This ticket is no longer available for marking as a duplicate.' };
+  if (ticket.duplicate_of_id === originalTicketId) return {};
+  if (ticket.duplicate_of_id) return { error: 'This ticket is already linked to a different original.' };
+  if (!original || original.merged_into_id || original.duplicate_of_id) {
+    return { error: 'The selected original is no longer available. Choose another ticket.' };
+  }
 
-  // Fetch source ticket
-  const { data: ticket } = await supabase
-    .from('tickets')
-    .select('id, status, slug, merged_into_id, duplicate_of_id')
-    .eq('id', ticketId)
-    .single();
-
-  if (!ticket) return;
-
-  // Cannot mark a merged ticket as duplicate
-  if (ticket.merged_into_id) return;
-
-  // If already duplicate of same target, no-op
-  if (ticket.duplicate_of_id === originalTicketId) return;
-
-  // Cannot re-mark if already duplicate of a different ticket
-  if (ticket.duplicate_of_id && ticket.duplicate_of_id !== originalTicketId) return;
-
-  // Validate original ticket exists
-  const { data: originalTicket } = await supabase
-    .from('tickets')
-    .select('id')
-    .eq('id', originalTicketId)
-    .single();
-
-  if (!originalTicket) return;
-
-  // Update source ticket: mark as duplicate and close
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from('tickets')
     .update({ duplicate_of_id: originalTicketId, status: 'closed' })
-    .eq('id', ticketId);
-
-  if (error) return;
+    .eq('id', ticketId)
+    .is('duplicate_of_id', null)
+    .is('merged_into_id', null)
+    .select('id')
+    .maybeSingle();
+  if (error || !updated) return { error: 'Could not close the ticket as a duplicate. Refresh and try again.' };
 
   // Fetch duplicate post template
   const { data: tpl } = await supabase
@@ -94,6 +82,9 @@ export async function markAsDuplicate(formData: FormData): Promise<void> {
 
   revalidatePath(`/tickets/${ticketId}/${ticket.slug}`);
   revalidatePath('/agent');
+  revalidatePath('/tickets');
+  revalidatePath('/tickets/public');
+  return {};
 }
 
 export async function removeDuplicateLink(formData: FormData): Promise<void> {

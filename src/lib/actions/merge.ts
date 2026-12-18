@@ -6,11 +6,13 @@ import { createServerClient, createServiceRoleClient } from '@/lib/supabase/serv
 import { cancelCsatSurvey } from '@/lib/utils/csat';
 import { stopResolutionTimer, recalculateSlaTargets } from '@/lib/utils/sla';
 
-const SEVERITY_ORDER: Record<string, number> = {
-  low: 1,
-  medium: 2,
-  high: 3,
-  critical: 4,
+export type TicketLinkCandidate = {
+  id: number;
+  title: string;
+  status: string;
+  contact: string;
+  isPrivate: boolean;
+  ownerId: string;
 };
 
 async function requireAgentRole() {
@@ -19,199 +21,86 @@ async function requireAgentRole() {
   if (!user) redirect('/login');
   const { data: profile } = await supabase
     .from('profiles')
-    .select('id, role')
+    .select('role, is_blocked')
     .eq('id', user.id)
     .single();
-  if (!profile || !['agent', 'admin'].includes(profile.role)) {
+  if (!profile || profile.is_blocked || !['agent', 'admin'].includes(profile.role)) {
     throw new Error('Forbidden');
   }
-  return { supabase, user, profile };
+  return { supabase, user };
 }
 
-export async function mergeTickets(formData: FormData): Promise<void> {
-  const { supabase, user } = await requireAgentRole();
+export async function searchTicketLinkCandidates(currentTicketId: number, input: string): Promise<TicketLinkCandidate[]> {
+  const { supabase } = await requireAgentRole();
+  const search = input.trim().slice(0, 120);
+  if (!search) return [];
 
-  const sourceTicketId = Number(formData.get('source_ticket_id'));
-  const targetTicketId = Number(formData.get('target_ticket_id'));
+  let query = supabase.from('agent_tickets')
+    .select('id, title, status, creator_id, creator_display_name, creator_email, is_private')
+    .neq('id', currentTicketId)
+    .is('merged_into_id', null)
+    .is('duplicate_of_id', null);
+  const number = /^#?\s*(\d+)$/.exec(search)?.[1];
+  if (number) {
+    const id = Number(number);
+    if (!Number.isSafeInteger(id) || id < 1) return [];
+    query = query.eq('id', id);
+  } else {
+    const pattern = JSON.stringify(`%${search}%`);
+    query = query.or(`title.ilike.${pattern},creator_display_name.ilike.${pattern},creator_email.ilike.${pattern}`);
+  }
 
-  if (!sourceTicketId || !targetTicketId || sourceTicketId === targetTicketId) return;
+  const { data, error } = await query.order('updated_at', { ascending: false }).limit(12);
+  if (error) throw new Error('Could not search tickets.');
 
-  // Fetch both tickets
-  const [{ data: source }, { data: target }] = await Promise.all([
-    supabase
-      .from('tickets')
-      .select('id, status, slug, merged_into_id, duplicate_of_id, severity, creator_id')
-      .eq('id', sourceTicketId)
-      .single(),
-    supabase
-      .from('tickets')
-      .select('id, status, slug, merged_into_id, severity')
-      .eq('id', targetTicketId)
-      .single(),
-  ]);
+  return (data ?? []).map((ticket) => ({
+    id: ticket.id,
+    title: ticket.title,
+    status: ticket.status,
+    contact: ticket.creator_display_name || ticket.creator_email,
+    isPrivate: ticket.is_private,
+    ownerId: ticket.creator_id,
+  }));
+}
 
-  if (!source || !target) return;
+export async function mergeTickets(formData: FormData): Promise<{ error?: string }> {
+  const { user } = await requireAgentRole();
+  const primaryId = Number(formData.get('primary_id'));
+  const secondaryIds = formData.getAll('secondary_id').map(Number);
+  const note = String(formData.get('note') ?? '').trim();
+  const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+  if (!validId(primaryId) || secondaryIds.length < 1 || secondaryIds.length > 10
+    || secondaryIds.some((id) => !validId(id) || id === primaryId)
+    || new Set(secondaryIds).size !== secondaryIds.length || note.length > 4000) {
+    return { error: 'Check the selected tickets and try again.' };
+  }
 
-  // Guards
-  if (source.merged_into_id) return; // Already merged
-  if (source.duplicate_of_id) return; // Must remove duplicate link first
-  if (target.merged_into_id) return; // Cannot merge into a stub
-
-  // Use service role for cross-table data migration (some tables lack UPDATE RLS policies)
   const svc = createServiceRoleClient();
-
-  // Move posts — update is_original on source's original post
-  const { error: e1 } = await svc
-    .from('posts')
-    .update({ is_original: false })
-    .eq('ticket_id', sourceTicketId)
-    .eq('is_original', true);
-
-  if (e1) throw new Error(`Merge failed (is_original): ${e1.message}`);
-
-  // Move all posts
-  const { error: e2 } = await svc
-    .from('posts')
-    .update({ ticket_id: targetTicketId })
-    .eq('ticket_id', sourceTicketId);
-
-  if (e2) throw new Error(`Merge failed (move posts): ${e2.message}`);
-
-  // Attachments are linked to posts (via post_id), not tickets.
-  // Moving posts above implicitly moves their attachments.
-
-  // Move activity log entries
-  const { error: e4 } = await svc
-    .from('activity_log')
-    .update({ ticket_id: targetTicketId })
-    .eq('ticket_id', sourceTicketId);
-
-  if (e4) throw new Error(`Merge failed (move activity_log): ${e4.message}`);
-
-  // Consolidate followers
-  const { data: sourceFollowers } = await svc
-    .from('ticket_followers')
-    .select('user_id')
-    .eq('ticket_id', sourceTicketId);
-
-  if (sourceFollowers && sourceFollowers.length > 0) {
-    // Try to insert each follower for the target (ignore conflicts)
-    for (const f of sourceFollowers) {
-      await svc
-        .from('ticket_followers')
-        .upsert(
-          { ticket_id: targetTicketId, user_id: f.user_id },
-          { onConflict: 'ticket_id,user_id' },
-        );
-    }
-  }
-
-  // Source owner becomes follower of target
-  await svc
-    .from('ticket_followers')
-    .upsert(
-      { ticket_id: targetTicketId, user_id: source.creator_id },
-      { onConflict: 'ticket_id,user_id' },
-    );
-
-  // Delete source followers
-  await svc
-    .from('ticket_followers')
-    .delete()
-    .eq('ticket_id', sourceTicketId);
-
-  // Combine tags
-  const { data: sourceTags } = await svc
-    .from('ticket_tags')
-    .select('tag_id')
-    .eq('ticket_id', sourceTicketId);
-
-  if (sourceTags && sourceTags.length > 0) {
-    for (const t of sourceTags) {
-      await svc
-        .from('ticket_tags')
-        .upsert(
-          { ticket_id: targetTicketId, tag_id: t.tag_id },
-          { onConflict: 'ticket_id,tag_id' },
-        );
-    }
-    // Delete source tags
-    await svc
-      .from('ticket_tags')
-      .delete()
-      .eq('ticket_id', sourceTicketId);
-  }
-
-  // Severity inheritance: higher severity wins
-  const sourceSev = SEVERITY_ORDER[source.severity] ?? 2;
-  const targetSev = SEVERITY_ORDER[target.severity] ?? 2;
-  if (sourceSev > targetSev) {
-    await svc
-      .from('tickets')
-      .update({ severity: source.severity })
-      .eq('id', targetTicketId);
-
-    // Log severity change on target
-    await svc.from('activity_log').insert({
-      ticket_id: targetTicketId,
-      actor_id: user.id,
-      action: 'severity_changed',
-      details: { from: target.severity, to: source.severity, reason: 'merge_inheritance' },
-    });
-
-    // Recalculate SLA targets
-    recalculateSlaTargets(targetTicketId, source.severity).catch((err) =>
-      console.error('[sla]', err),
-    );
-  }
-
-  // Cancel source CSAT
-  cancelCsatSurvey(sourceTicketId).catch((err) => console.error('[csat]', err));
-
-  // Freeze source SLA
-  stopResolutionTimer(sourceTicketId).catch((err) => console.error('[sla]', err));
-
-  // Close and mark source as merged
-  const { error: mergeErr } = await svc
-    .from('tickets')
-    .update({ merged_into_id: targetTicketId, status: 'closed' })
-    .eq('id', sourceTicketId);
-
-  if (mergeErr) throw new Error(`Merge failed (close source): ${mergeErr.message}`);
-
-  // Fetch merge post template and insert on source ticket
-  const { data: tpl } = await svc
-    .from('notification_templates')
-    .select('body')
-    .eq('event_type', 'merge_post')
-    .single();
-
-  const templateBody = tpl?.body ?? `This ticket has been merged into [#${targetTicketId}](/tickets/${targetTicketId}/redirect).`;
-  const renderedBody = templateBody.replace(/\{\{ticketId\}\}/g, String(targetTicketId));
-
-  await svc.from('posts').insert({
-    ticket_id: sourceTicketId,
-    author_id: user.id,
-    body: renderedBody,
-    post_type: 'post',
-  });
-
-  // Activity log entries
-  await svc.from('activity_log').insert({
-    ticket_id: targetTicketId,
+  const { data, error } = await svc.rpc('merge_ticket_group', {
+    primary_id: primaryId,
+    secondary_ids: secondaryIds,
     actor_id: user.id,
-    action: 'merged_from',
-    details: { source_ticket_id: sourceTicketId },
+    merge_note: note,
+    public_note: formData.get('note_visibility') === 'public',
+    include_recipients: formData.get('include_recipients') === 'on',
   });
+  if (error) {
+    if (error.code === '22023') return { error: error.message };
+    console.error('Ticket merge failed', error);
+    return { error: 'Could not merge these tickets. Try again.' };
+  }
 
-  await svc.from('activity_log').insert({
-    ticket_id: sourceTicketId,
-    actor_id: user.id,
-    action: 'merged_into',
-    details: { target_ticket_id: targetTicketId },
-  });
-
-  revalidatePath(`/tickets/${sourceTicketId}/${source.slug}`);
-  revalidatePath(`/tickets/${targetTicketId}/${target.slug}`);
+  const primary = data?.find((ticket: { id: number }) => ticket.id === primaryId);
+  const followup = await Promise.allSettled([
+    ...secondaryIds.flatMap((id) => [cancelCsatSurvey(id), stopResolutionTimer(id)]),
+    ...(primary?.severity_changed ? [recalculateSlaTargets(primaryId, primary.severity)] : []),
+  ]);
+  for (const result of followup) {
+    if (result.status === 'rejected') console.error('Ticket merge follow-up failed', result.reason);
+  }
+  for (const ticket of data ?? []) revalidatePath(`/tickets/${ticket.id}/${ticket.slug}`);
   revalidatePath('/agent');
+  revalidatePath('/tickets');
+  revalidatePath('/tickets/public');
+  return {};
 }

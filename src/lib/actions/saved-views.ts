@@ -73,8 +73,7 @@ export async function createSavedView(formData: FormData): Promise<void> {
 }
 
 /**
- * Update the JSON / SQL definition of an existing saved view (Apply Filters
- * on a non-Default view persists into the active view).
+ * Update the stored definition when the agent explicitly saves a view.
  */
 export async function updateSavedViewDefinition(args: {
   viewId: string;
@@ -91,11 +90,14 @@ export async function updateSavedViewDefinition(args: {
   const filters: Record<string, unknown> = { type, data, sql };
   if (type === 'ai' && args.prompt) filters.prompt = args.prompt;
 
-  await supabase
+  const { error } = await supabase
     .from('saved_views')
     .update({ filters, updated_at: new Date().toISOString() })
     .eq('id', args.viewId)
-    .eq('agent_id', user.id);
+    .eq('agent_id', user.id)
+    .select('id')
+    .single();
+  if (error) throw new Error(error.message);
 
   revalidatePath('/agent');
 }
@@ -108,11 +110,12 @@ export async function renameSavedView(formData: FormData): Promise<void> {
 
   if (!newName || newName.length > 100) return;
 
-  await supabase
+  const { error } = await supabase
     .from('saved_views')
     .update({ name: newName })
     .eq('id', viewId)
     .eq('agent_id', user.id);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/agent');
 }
@@ -122,11 +125,12 @@ export async function deleteSavedView(formData: FormData): Promise<void> {
 
   const viewId = formData.get('view_id') as string;
 
-  await supabase
+  const { error } = await supabase
     .from('saved_views')
     .delete()
     .eq('id', viewId)
     .eq('agent_id', user.id);
+  if (error) throw new Error(error.message);
 
   revalidatePath('/agent');
 }
@@ -144,20 +148,13 @@ export async function setAgentActiveView(viewId: string | null): Promise<void> {
     .eq('id', user.id);
 }
 
-/**
- * Server action variant that creates a saved view and returns its id, used by
- * the inline "Add new view" client UI which then redirects to ?view=<id>.
- */
+/** Create and activate a view with an automatically assigned name. */
 export async function createSavedViewReturnId(args: {
-  name: string;
   type?: TicketFilterType;
   data: unknown;
   prompt?: string;
-}): Promise<{ id: string | null }> {
+}): Promise<{ id: string }> {
   const { supabase, user } = await requireAgentRole();
-
-  const name = (args.name ?? '').trim();
-  if (!name || name.length > 100) return { id: null };
 
   const type: TicketFilterType = args.type === 'ai' ? 'ai' : 'json';
   const data = normalizeFilterData(args.data);
@@ -165,22 +162,36 @@ export async function createSavedViewReturnId(args: {
   const filters: Record<string, unknown> = { type, data, sql };
   if (type === 'ai' && args.prompt) filters.prompt = args.prompt;
 
-  const { data: inserted, error } = await supabase
+  const { data: existing, error: nameError } = await supabase
     .from('saved_views')
-    .insert({
-      agent_id: user.id,
-      name,
-      filters,
-    })
-    .select('id')
-    .single();
+    .select('name')
+    .eq('agent_id', user.id)
+    .like('name', 'New view%');
+  if (nameError) throw new Error(nameError.message);
 
-  if (error) {
-    throw new Error(`Failed to create saved view: ${error.message}`);
-  }
+  const names = new Set(existing.map((view) => view.name));
+  let number = 1;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let name = number === 1 ? 'New view' : 'New view (' + number + ')';
+    while (names.has(name)) {
+      number++;
+      name = 'New view (' + number + ')';
+    }
 
-  const insertedId = inserted?.id as string | undefined;
-  if (insertedId) {
+    const { data: inserted, error } = await supabase
+      .from('saved_views')
+      .insert({ agent_id: user.id, name, filters })
+      .select('id')
+      .single();
+
+    // Two tabs may pick the same unused name before either insert completes.
+    if (error?.code === '23505') {
+      names.add(name);
+      continue;
+    }
+    if (error) throw new Error('Failed to create saved view: ' + error.message);
+
+    const insertedId = inserted.id;
     const { error: activeViewError } = await supabase
       .from('profiles')
       .update({ active_view_id: insertedId })
@@ -189,8 +200,9 @@ export async function createSavedViewReturnId(args: {
     if (activeViewError) {
       throw new Error(`Failed to activate saved view: ${activeViewError.message}`);
     }
+    revalidatePath('/agent');
+    return { id: insertedId };
   }
 
-  revalidatePath('/agent');
-  return { id: insertedId ?? null };
+  throw new Error('Could not assign a unique view name. Try again.');
 }

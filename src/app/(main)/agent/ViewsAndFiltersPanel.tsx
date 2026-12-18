@@ -2,38 +2,52 @@
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useTransition } from 'react';
 import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
-import { Model } from 'survey-core';
-import {
-  createSavedViewReturnId,
-  deleteSavedView,
-  setAgentActiveView,
-  updateSavedViewDefinition,
-} from '@/lib/actions/saved-views';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Model, type QuestionFilterModel } from 'survey-core';
+import { viewFilterParams } from './view-filter-params';
 import { translateAiFilterPrompt } from '@/lib/actions/ai';
 import {
-  generateSqlFromJson,
   normalizeFilterData,
+  isAllStatusSelected,
   dataToUrlParams,
+  ticketUrgencyValues,
   type TicketFilterData,
   type TicketFilterDefinition,
 } from '@/lib/filters/ticket-filter';
 import {
-  buildTicketFilterSurveyJson,
-  dataToSurveyData,
+  buildAgentFilterFields,
   getTemplateDefaultSort,
   type FilterOptions,
 } from '@/lib/filters/ticket-filter-survey';
 import type { SurveyJsonDefinition } from '@/lib/constants/survey-ui-config';
 
-const Survey = dynamic(() => import('survey-react-ui').then((mod) => mod.Survey), { ssr: false });
+const Survey = dynamic(() => import('survey-react-ui').then((mod) => mod.Survey), {
+  ssr: false,
+  loading: () => <div aria-hidden="true" data-testid="views-filters-skeleton" className="h-8 rounded bg-gray-50 motion-safe:animate-pulse" />,
+});
+
+function getAgentPresets(agentId: string) {
+  return [
+    { name: 'builtin-my-open', title: 'My open tickets', expression: `{status} anyof ['open'] and {agent} = '${agentId}'` },
+    { name: 'builtin-urgent', title: 'Urgent tickets', expression: "{status} anyof ['open'] and {urgency} anyof ['high', 'critical']" },
+    { name: 'builtin-unassigned', title: 'Unassigned', expression: "{status} anyof ['open'] and {agent} = 'unassigned'" },
+    { name: 'builtin-my-pending', title: 'My pending tickets', expression: `{status} anyof ['pending'] and {agent} = '${agentId}'` },
+  ].map((preset) => ({ ...preset, allowEdit: false, allowDelete: false }));
+}
 
 function buildUrlForData(
   data: TicketFilterData,
   viewId: string | null,
   defaultSort: string | undefined,
+  searchOverride: string | null = null,
 ): string {
-  if (viewId) return `/agent?view=${viewId}`;
+  if (viewId) {
+    const params = viewFilterParams(data, defaultSort);
+    params.set('view', viewId);
+    params.set('draft', '1');
+    if (searchOverride !== null) params.set('q', searchOverride);
+    return `/agent?${params}`;
+  }
   // The template's default sort is implied by its absence, keeping URLs clean.
   const params = dataToUrlParams(data.sort === defaultSort ? { ...data, sort: undefined } : data);
   const qs = params.toString();
@@ -41,11 +55,10 @@ function buildUrlForData(
 }
 
 type ViewsAndFiltersPanelProps = {
+  agentId?: string;
   filterOptions: FilterOptions;
   template: SurveyJsonDefinition;
-  savedViews: Array<{ id: string; name: string }>;
   activeViewId: string | null;
-  activeViewName: string;
   initialData: TicketFilterData;
   activeDefinition: TicketFilterDefinition;
   aiFilterEnabled: boolean;
@@ -53,21 +66,21 @@ type ViewsAndFiltersPanelProps = {
 
 export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
   const {
+    agentId,
     filterOptions,
     template,
-    savedViews,
     activeViewId,
-    activeViewName,
     initialData,
     activeDefinition,
     aiFilterEnabled,
   } = props;
 
   const router = useRouter();
-  const [isAdding, setIsAdding] = useState(false);
-  const [newViewName, setNewViewName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const dataRef = useRef<TicketFilterData>(initialData);
+  const searchParams = useSearchParams();
+  const searchOverride = searchParams.get('q');
+  const syncingModel = useRef(false);
+  const [filtersPending, startFilterTransition] = useTransition();
+  const [presetStorageError, setPresetStorageError] = useState(false);
 
   // AI mode state — respect the feature flag even for pre-existing AI saved views.
   const startsInAiMode = aiFilterEnabled && activeDefinition.type === 'ai';
@@ -85,173 +98,136 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
 
   const defaultSort = useMemo(() => getTemplateDefaultSort(template), [template]);
 
-  // Server props get a new identity on every router.refresh() (realtime ticket
-  // changes refresh /agent). The model is keyed on their content, so a refresh
-  // keeps the user's unapplied picks; applied filters, a view switch or a
-  // template change still rebuild it.
-  const modelKey = JSON.stringify({
-    schema: buildTicketFilterSurveyJson(filterOptions, template),
-    data: dataToSurveyData(initialData),
-    defaultSort: defaultSort ?? null,
-    viewId: activeViewId,
+  // Keep the same SurveyJS model during the server round trip, so focus and
+  // newer selections survive a results refresh.
+  const schemaKey = JSON.stringify({
+    fields: buildAgentFilterFields(filterOptions, template),
+    activeViewId,
+    agentId,
   });
-
+  const serverDataKey = JSON.stringify({
+    ...initialData,
+    status: isAllStatusSelected(initialData.status) ? undefined : initialData.status,
+    sort: initialData.sort === defaultSort ? undefined : initialData.sort,
+  });
   const model = useMemo(() => {
-    const key = JSON.parse(modelKey) as {
-      schema: Record<string, unknown>;
-      data: Record<string, unknown>;
-      defaultSort: string | null;
-    };
-    const m = new Model(key.schema);
-    m.showCompletedPage = false;
-    m.completeText = 'Apply Filters';
-    m.data = key.data;
-
-    m.addNavigationItem({
-      id: 'sv-nav-clear-filtering',
-      title: 'Clear All',
-      action: () => {
-        m.data = { status: ['open', 'pending', 'closed'], sort: key.defaultSort ?? undefined };
-      },
+    const { fields, agentId } = JSON.parse(schemaKey);
+    return new Model({
+      widthMode: 'responsive',
+      showNavigationButtons: false,
+      showCompletedPage: false,
+      elements: [{
+        type: 'filter',
+        name: 'dashboardFilters',
+        titleLocation: 'hidden',
+        showSearchBar: false,
+        showPresets: Boolean(agentId),
+        allowAddPresets: Boolean(agentId),
+        presets: agentId ? getAgentPresets(agentId) : [],
+        fields,
+      }],
     });
+  }, [schemaKey]);
+  const filter = model.getQuestionByName('dashboardFilters') as QuestionFilterModel;
 
-    return m;
-  }, [modelKey]);
-
-  useEffect(() => {
-    const handler = () => {
-      const current = (model.data ?? {}) as Record<string, unknown>;
-      dataRef.current = normalizeFilterData(current);
-    };
-    model.onValueChanged.add(handler);
-    handler();
-    return () => { model.onValueChanged.remove(handler); };
-  }, [model]);
-
-  function applyStandardFilters(data: TicketFilterData, sql: string) {
-    if (activeViewId) {
-      setBusy(true);
-      void updateSavedViewDefinition({ viewId: activeViewId, type: 'json', data })
-        .catch((err) => { console.error('updateSavedViewDefinition failed', err); })
-        .finally(() => {
-          setBusy(false);
-          router.push(buildUrlForData(data, activeViewId, defaultSort));
-          router.refresh();
-        });
-    } else {
-      void sql;
-      setBusy(true);
-      void setAgentActiveView(null)
-        .catch((err) => { console.error('setAgentActiveView failed', err); })
-        .finally(() => {
-          setBusy(false);
-          router.push(buildUrlForData(data, null, defaultSort));
-        });
-    }
+  function applyFilters(data: TicketFilterData, queryOverride: string | null = searchOverride) {
+    const href = buildUrlForData(data, activeViewId, defaultSort, queryOverride);
+    startFilterTransition(() => router.replace(href, { scroll: false }));
   }
 
-  // "Apply Filters" in the survey. An effect event always sees the current
-  // activeViewId/router without re-subscribing to the model on every render.
-  const onSurveyComplete = useEffectEvent(() => {
-    const data = normalizeFilterData(model.data ?? {});
-    const sql = generateSqlFromJson(data);
-    applyStandardFilters(data, sql);
+  const onFilterChanged = useEffectEvent(() => {
+    if (syncingModel.current) return;
+    const values: Record<string, unknown> = {};
+    for (const { name } of filter.fields) values[name] = filter.getFieldCondition(name)?.value;
+    // Choosing an explicit preset wins over the previous custom range. Editing
+    // either boundary without changing the preset starts a custom range.
+    if (values.created === initialData.created && (
+      (values.created_from && values.created_from !== initialData.created_from) ||
+      (values.created_to && values.created_to !== initialData.created_to)
+    )) {
+      values.created = 'custom';
+    }
+    const data = normalizeFilterData({ ...values, q: initialData.q });
+    applyFilters(data);
   });
 
   useEffect(() => {
-    const handler = () => {
-      onSurveyComplete();
-      // Keep the form showing: applying unchanged filters leads to the same
-      // props, so the model is not rebuilt and would stay "completed" (blank).
-      model.clear(false, true);
+    if (filtersPending) return;
+    const data = JSON.parse(serverDataKey) as Record<string, unknown>;
+    syncingModel.current = true;
+    try {
+      for (const { name, operators } of filter.fields) {
+        const value = data[name];
+        const currentValue = filter.getFieldCondition(name)?.value;
+        if (name === 'urgency') {
+          const levels = ticketUrgencyValues(value);
+          if (levels.join(',') === ticketUrgencyValues(currentValue).join(',')) continue;
+          if (levels.length > 0) filter.setFieldCondition(name, 'anyof', levels);
+          else filter.clearFieldCondition(name);
+          continue;
+        }
+        if (JSON.stringify(value) === JSON.stringify(currentValue)) continue;
+        if (value) filter.setFieldCondition(name, operators[0], value);
+        else filter.clearFieldCondition(name);
+      }
+    } finally {
+      syncingModel.current = false;
+    }
+  }, [filter, serverDataKey, filtersPending]);
+
+  useEffect(() => {
+    const storageKey = agentId ? `helpdesk:agent-filter-presets:${agentId}` : null;
+    if (storageKey) {
+      try {
+        const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+        if (Array.isArray(saved)) {
+          for (const preset of saved) {
+            if (preset && typeof preset.name === 'string' && typeof preset.title === 'string'
+                && typeof preset.expression === 'string' && !filter.getPreset(preset.name)) {
+              filter.addPreset(preset);
+            }
+          }
+        }
+      } catch {
+        // An unavailable or invalid store must not prevent filtering.
+      }
+    }
+
+    const serializePresets = () => JSON.stringify(filter.presets
+      .filter((preset) => filter.isUserPreset(preset))
+      .map(({ name, title, expression }) => ({ name, title, expression })));
+    let lastSavedPresets = serializePresets();
+    let lastExpression = filter.filterExpression;
+    const handler: Parameters<typeof model.onUIStateChanged.add>[0] = (_, event) => {
+      if (event.element !== filter || event.changedProperty !== 'filter') return;
+
+      if (storageKey) {
+        const presets = serializePresets();
+        if (presets !== lastSavedPresets) {
+          try {
+            localStorage.setItem(storageKey, presets);
+            lastSavedPresets = presets;
+            setPresetStorageError(false);
+          } catch {
+            setPresetStorageError(true);
+          }
+        }
+      }
+
+      // Catalog changes alone (such as renaming a preset) should not reset pagination.
+      const expression = filter.filterExpression;
+      if (expression !== lastExpression) {
+        lastExpression = expression;
+        onFilterChanged();
+      }
     };
-    model.onComplete.add(handler);
-    return () => { model.onComplete.remove(handler); };
-  }, [model]);
+    model.onUIStateChanged.add(handler);
+    return () => { model.onUIStateChanged.remove(handler); };
+  }, [agentId, filter, model]);
 
   function applyAiFilters() {
     const data = aiChips ?? {};
-    if (activeViewId) {
-      setBusy(true);
-      void updateSavedViewDefinition({ viewId: activeViewId, type: 'ai', data, prompt: aiPrompt })
-        .catch((err) => { console.error('updateSavedViewDefinition failed', err); })
-        .finally(() => {
-          setBusy(false);
-          router.push(buildUrlForData(data, activeViewId, defaultSort));
-          router.refresh();
-        });
-    } else {
-      setBusy(true);
-      void setAgentActiveView(null)
-        .catch((err) => { console.error('setAgentActiveView failed', err); })
-        .finally(() => {
-          setBusy(false);
-          router.push(buildUrlForData(data, null, defaultSort));
-        });
-    }
-  }
-
-  function handleSelectView(viewId: string | null) {
-    setBusy(true);
-    void setAgentActiveView(viewId)
-      .catch((err) => { console.error('setAgentActiveView failed', err); })
-      .finally(() => {
-        setBusy(false);
-        router.push(viewId === null ? '/agent' : `/agent?view=${viewId}`);
-      });
-  }
-
-  function handleDelete(viewId: string) {
-    const fd = new FormData();
-    fd.set('view_id', viewId);
-    setBusy(true);
-    void deleteSavedView(fd)
-      .then(async () => {
-        if (activeViewId === viewId) {
-          await setAgentActiveView(null);
-        }
-      })
-      .finally(() => {
-        setBusy(false);
-        if (activeViewId === viewId) {
-          router.push('/agent');
-        } else {
-          router.refresh();
-        }
-      });
-  }
-
-  function handleAddOk() {
-    const trimmed = newViewName.trim();
-    if (!trimmed) return;
-
-    setBusy(true);
-    const isAi = filterMode === 'ai' && aiChips !== null;
-    const args = isAi
-      ? { name: trimmed, type: 'ai' as const, data: aiChips!, prompt: aiPrompt }
-      : { name: trimmed, type: 'json' as const, data: dataRef.current };
-
-    void createSavedViewReturnId(args)
-      .then(({ id }) => {
-        setIsAdding(false);
-        setNewViewName('');
-        if (id) {
-          setBusy(false);
-          router.push(`/agent?view=${id}`);
-        } else {
-          setBusy(false);
-          router.refresh();
-        }
-      })
-      .catch((err) => {
-        console.error('createSavedViewReturnId failed', err);
-        setBusy(false);
-      });
-  }
-
-  function handleAddCancel() {
-    setIsAdding(false);
-    setNewViewName('');
+    applyFilters(data, data.q ?? searchOverride);
   }
 
   function handleAskAi() {
@@ -284,97 +260,6 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
 
   return (
     <div data-testid="views-and-filters-panel">
-      {/* Saved Views Section */}
-      <div className="mb-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-gray-700">Saved Views:</span>
-
-          <button
-            type="button"
-            onClick={() => handleSelectView(null)}
-            className={`text-sm px-2 py-0.5 rounded ${
-              activeViewName === 'Default'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
-          >
-            Default
-          </button>
-
-          {savedViews.map((view) => {
-            const isActive = view.id === activeViewId;
-            return (
-              <span key={view.id} className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleSelectView(view.id)}
-                  className={`text-sm px-2 py-0.5 rounded ${
-                    isActive
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                  }`}
-                >
-                  {view.name}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(view.id)}
-                  className="text-xs text-red-500 hover:text-red-700"
-                  title={`Delete ${view.name}`}
-                  aria-label={`Delete saved view ${view.name}`}
-                >
-                  ×
-                </button>
-              </span>
-            );
-          })}
-
-          {isAdding ? (
-            <span className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                value={newViewName}
-                onChange={(e) => setNewViewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') { e.preventDefault(); handleAddOk(); }
-                  if (e.key === 'Escape') { e.preventDefault(); handleAddCancel(); }
-                }}
-                placeholder="View name"
-                maxLength={100}
-                autoFocus
-                className="form-input"
-                aria-label="New saved view name"
-              />
-              <button
-                type="button"
-                onClick={handleAddOk}
-                disabled={!newViewName.trim() || busy}
-                className="text-sm px-2 h-[36px] rounded bg-green-100 text-green-700 hover:bg-green-200 disabled:opacity-50"
-                aria-label="Confirm new view"
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={handleAddCancel}
-                className="text-sm px-2 h-[36px] rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
-                aria-label="Cancel new view"
-              >
-                Cancel
-              </button>
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsAdding(true)}
-              className="text-sm text-blue-600 hover:text-blue-800 underline"
-            >
-              + Add new view
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Filter Mode Toggle (only when AI filter is enabled) */}
       {aiFilterEnabled && (
         <div className="flex gap-1 mb-4" role="group" aria-label="Filter mode">
@@ -444,7 +329,7 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
                 <button
                   type="button"
                   onClick={applyAiFilters}
-                  disabled={busy}
+                  disabled={filtersPending}
                   className="text-sm px-3 py-1.5 rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
                 >
                   Apply
@@ -476,9 +361,14 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
 
       {/* Standard filter survey (hidden in AI mode) */}
       <div
-        className={`pt-4 border-t border-gray-200 ${filterMode === 'ai' ? 'hidden' : ''}`}
+        className={filterMode === 'ai' ? 'hidden' : 'ticket-filter-control'}
         data-testid="filter-survey"
       >
+        {presetStorageError && (
+          <p role="alert" className="mb-2 text-sm text-red-600">
+            Could not save filter presets in this browser.
+          </p>
+        )}
         <Survey model={model} />
       </div>
     </div>

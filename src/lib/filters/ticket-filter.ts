@@ -12,6 +12,13 @@
 export const TICKET_STATUS_VALUES = ['open', 'pending', 'closed'] as const;
 export type TicketStatusValue = (typeof TICKET_STATUS_VALUES)[number];
 
+const TICKET_URGENCY_VALUES = ['low', 'medium', 'high', 'critical'] as const;
+
+export function ticketUrgencyValues(value: unknown): string[] {
+  const values = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  return TICKET_URGENCY_VALUES.filter((level) => values.includes(level));
+}
+
 export type TicketFilterType = 'json' | 'ai';
 
 export type TicketFilterData = {
@@ -148,7 +155,9 @@ export function generateSqlFromJson(data: TicketFilterData): string {
     conditions.push(`status IN (${list})`);
   }
 
-  if (data.urgency) conditions.push(`urgency = '${escapeSqlString(data.urgency)}'`);
+  const urgency = ticketUrgencyValues(data.urgency);
+  if (urgency.length === 1) conditions.push(`urgency = '${urgency[0]}'`);
+  else if (urgency.length > 1) conditions.push(`urgency IN (${urgency.map((level) => `'${level}'`).join(', ')})`);
   if (data.severity) conditions.push(`severity = '${escapeSqlString(data.severity)}'`);
   if (data.category) conditions.push(`category_id = '${escapeSqlString(data.category)}'`);
   if (data.type) conditions.push(`type_id = '${escapeSqlString(data.type)}'`);
@@ -320,11 +329,13 @@ export function normalizeFilterData(input: unknown): TicketFilterData {
   if (!input || typeof input !== 'object') return {};
   const obj = input as Record<string, unknown>;
   const out: TicketFilterData = {};
-  const stringKeys = ['q', 'email', 'urgency', 'severity', 'category', 'type', 'agent', 'team', 'tier', 'sort'] as const;
+  const stringKeys = ['q', 'email', 'severity', 'category', 'type', 'agent', 'team', 'tier', 'sort'] as const;
   for (const key of stringKeys) {
     const v = obj[key];
     if (typeof v === 'string' && v.length > 0) (out as Record<string, unknown>)[key] = v;
   }
+  const urgency = ticketUrgencyValues(obj.urgency);
+  if (urgency.length > 0) out.urgency = urgency.join(',');
   if (Array.isArray(obj.status)) {
     const status = obj.status.filter((s): s is TicketStatusValue =>
       typeof s === 'string' && TICKET_STATUS_VALUES.includes(s as TicketStatusValue),

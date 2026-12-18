@@ -94,18 +94,24 @@ test.describe('Advanced Tickets', () => {
     await page.goto(`/tickets/${sourceTicketId}/e2e-dup-source`);
 
     // Agent should see Mark as Duplicate button
-    await expect(page.getByTestId('mark-duplicate-btn')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: 'Mark as Duplicate', exact: true })).toBeVisible({ timeout: 10000 });
 
     // Click and fill form
-    await page.getByTestId('mark-duplicate-btn').click();
-    await expect(page.getByTestId('mark-duplicate-form')).toBeVisible();
-    await page.getByTestId('original-ticket-id-input').fill(String(targetTicketId));
-    await page.getByTestId('mark-duplicate-form').getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Mark as Duplicate', exact: true }).click();
+    const duplicateDialog = page.getByTestId('mark-duplicate-form');
+    await expect(duplicateDialog).toBeVisible();
+    const confirm = duplicateDialog.getByRole('button', { name: 'Close as duplicate' });
+    await expect(confirm).toBeDisabled();
+    await duplicateDialog.getByRole('searchbox', { name: 'Find original ticket' }).fill(`#${targetTicketId}`);
+    await duplicateDialog.getByRole('button', { name: `Select ticket #${targetTicketId} as original` }).click();
+    await expect(duplicateDialog.getByTestId('duplicate-original-ticket')).toContainText(`#${targetTicketId} · E2E Dup Original`);
+    await confirm.click();
 
-    // Should show duplicate banner with link to original
-    const banner = page.locator('.bg-yellow-50', { hasText: 'marked as a duplicate' });
+    // The link stays on the closed ticket and its conversation remains there.
+    const banner = page.getByTestId('duplicate-banner');
     await expect(banner).toBeVisible({ timeout: 15000 });
-    await expect(banner.getByText(`#${targetTicketId}`)).toBeVisible();
+    await expect(banner.getByRole('link', { name: `#${targetTicketId}` })).toHaveAttribute('href', `/tickets/${targetTicketId}/redirect`);
+    await expect(page.getByText('Original post for E2E Dup Source')).toBeVisible();
   });
 
   test('agent removes duplicate link → label disappears', async ({ page }) => {
@@ -124,7 +130,7 @@ test.describe('Advanced Tickets', () => {
     await loginAs(page, 'alice@example.com');
     await page.goto(`/tickets/${sourceTicketId}/e2e-dup-source`);
 
-    await expect(page.getByTestId('mark-duplicate-btn')).not.toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('button', { name: 'Mark as Duplicate', exact: true })).not.toBeVisible({ timeout: 5000 });
   });
 
   test('agent merges source into target → source becomes read-only stub', async ({ page }) => {
@@ -137,13 +143,35 @@ test.describe('Advanced Tickets', () => {
     await page.goto(`/tickets/${mergeSourceId}/e2e-merge-source`);
 
     // Agent should see Merge button
-    await expect(page.getByTestId('merge-ticket-btn')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: 'Merge into…', exact: true })).toBeVisible({ timeout: 10000 });
 
     // Click and fill form
-    await page.getByTestId('merge-ticket-btn').click();
+    await page.getByRole('button', { name: 'Merge into…', exact: true }).click();
     await expect(page.getByTestId('merge-ticket-form')).toBeVisible();
-    await page.getByTestId('target-ticket-id-input').fill(String(mergeTargetId));
-    await page.getByTestId('merge-ticket-form').getByRole('button', { name: 'Merge' }).click();
+    const mergeDialog = page.getByTestId('merge-ticket-form');
+    const continueButton = mergeDialog.getByRole('button', { name: 'Continue' });
+    await expect(continueButton).toBeDisabled();
+    const destinationSearch = mergeDialog.getByRole('searchbox', { name: 'Find destination ticket' });
+    const destinationOption = mergeDialog.getByRole('button', { name: `Select ticket #${mergeTargetId} as destination` });
+    await destinationSearch.fill(`#${mergeTargetId}`);
+    await destinationOption.click();
+    await expect(destinationSearch).toBeHidden();
+    await mergeDialog.getByRole('button', { name: 'Clear destination ticket' }).click();
+    await expect(destinationSearch).toBeFocused();
+    await expect(continueButton).toBeDisabled();
+    await destinationSearch.fill(`#${mergeTargetId}`);
+    await destinationOption.click();
+    await continueButton.click();
+    await expect(mergeDialog.getByRole('heading', { name: 'Review ticket merge' })).toBeVisible();
+    await expect(mergeDialog.getByTestId('merge-source-ticket')).toContainText(`#${mergeSourceId} · E2E Merge Source`);
+    await expect(mergeDialog.getByTestId('merge-destination-ticket')).toContainText(`#${mergeTargetId} · E2E Merge Target`);
+    await expect(mergeDialog.getByLabel('Note visibility')).toHaveValue('private');
+    const mergeNote = mergeDialog.getByRole('textbox', { name: 'Merge note', exact: true });
+    await mergeNote.fill('**E2E merge context**');
+    await mergeDialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await continueButton.click();
+    await expect(mergeNote).toHaveValue('**E2E merge context**');
+    await mergeDialog.getByRole('button', { name: 'Merge tickets', exact: true }).click();
 
     // Wait for merge action to complete (form closes when done)
     await expect(page.getByTestId('merge-ticket-form')).not.toBeVisible({ timeout: 30000 });

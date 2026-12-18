@@ -3,9 +3,8 @@ import { createServerClient } from '@/lib/supabase/server';
 import { requireAuth } from '@/lib/supabase/auth';
 import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
-import { StatusFilter } from '@/components/features/tickets/StatusFilter';
+import { CustomerTicketFilters } from '@/components/features/tickets/CustomerTicketFilters';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
-import { CategorySelect } from '@/components/features/tickets/CategorySelect';
 import { parseCategoryParam } from '@/lib/filters/category-param';
 import { toQuery } from '@/lib/utils/query-string';
 
@@ -64,6 +63,7 @@ export default async function MyTicketsPage({
       let query = supabase
         .from('tickets')
         .select('id, title, slug, status, created_at, updated_at, category:categories(name), creator:profiles!tickets_creator_id_fkey(display_name)', { count: 'exact' })
+        .is('merged_into_id', null)
         .order('updated_at', { ascending: false })
         .in('creator_id', teamMemberIds);
       if (category) query = query.eq('category_id', category);
@@ -91,6 +91,7 @@ export default async function MyTicketsPage({
       let query = supabase
         .from('tickets')
         .select('id, title, slug, status, created_at, updated_at, category:categories(name)', { count: 'exact' })
+        .is('merged_into_id', null)
         .order('updated_at', { ascending: false })
         .eq('creator_id', user.id);
       if (category) query = query.eq('category_id', category);
@@ -139,6 +140,43 @@ export default async function MyTicketsPage({
     <div>
       <h1 className="sr-only">My Tickets</h1>
 
+      <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4">
+        <form method="get" action="/tickets" className="mb-3">
+          {statusFilter !== 'all' && (
+            <input type="hidden" name="status" value={statusFilter} />
+          )}
+          {isTeamView && (
+            <input type="hidden" name="view" value="team" />
+          )}
+          {category && <input type="hidden" name="category" value={category} />}
+          <div className="flex gap-2">
+            <TicketSearchField
+              label="Search tickets"
+              search={search}
+              clearHref={`/tickets${toQuery({ view: isTeamView ? 'team' : '', status: statusParam, category })}`}
+            />
+            <button
+              type="submit"
+              className="h-[36px] shrink-0 px-3 text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
+            >
+              Search
+            </button>
+            <Link
+              href="/tickets/new"
+              className="inline-flex h-[36px] shrink-0 items-center whitespace-nowrap px-3 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+            >
+              Create Ticket
+            </Link>
+          </div>
+        </form>
+
+        <CustomerTicketFilters
+          categories={categories ?? []}
+          basePath="/tickets"
+          searchParams={linkParams}
+        />
+      </div>
+
       {/* Team toggle */}
       {hasTeam && (
         <div className="flex gap-2 mb-4" data-testid="team-toggle">
@@ -164,58 +202,6 @@ export default async function MyTicketsPage({
           </Link>
         </div>
       )}
-
-      <form method="get" action="/tickets" className="mb-4 space-y-3">
-        {statusFilter !== 'all' && (
-          <input type="hidden" name="status" value={statusFilter} />
-        )}
-        {isTeamView && (
-          <input type="hidden" name="view" value="team" />
-        )}
-        {category && <input type="hidden" name="category" value={category} />}
-        <div className="flex flex-wrap gap-2 max-w-2xl">
-          <TicketSearchField
-            label="Search tickets"
-            search={search}
-            clearHref={`/tickets${toQuery({ view: isTeamView ? 'team' : '', status: statusParam, category })}`}
-          />
-          <button
-            type="submit"
-            className="px-3 py-1.5 text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
-          >
-            Search
-          </button>
-          <Link
-            href="/tickets/new"
-            className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-          >
-            Create Ticket
-          </Link>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <StatusFilter
-            current={statusFilter}
-            basePath="/tickets"
-            searchParams={linkParams}
-          />
-          <CategorySelect
-            categories={categories ?? []}
-            current={category}
-            basePath="/tickets"
-            searchParams={linkParams}
-          />
-        </div>
-      </form>
-
-      <div className="mb-4">
-        <Link
-          href="/tickets/public"
-          className="text-sm text-blue-600 hover:text-blue-800"
-        >
-          Browse Public Tickets →
-        </Link>
-      </div>
 
       <TicketList tickets={ticketsForList} showCreator={isTeamView} showRelativeTime />
 

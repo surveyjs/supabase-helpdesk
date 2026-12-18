@@ -1,8 +1,7 @@
 import { test, expect } from './fixtures';
 import { createServiceRoleClient } from '../helpers/supabase';
 import { loginViaForm } from '../helpers/auth';
-import { selectSurveyDropdown } from '../helpers/surveyjs';
-import { applyFilters, openViewsFilters } from '../helpers/agent-dashboard';
+import { expectAgentFilters } from '../helpers/agent-dashboard';
 
 // #113: Created date range and Visibility (private/public) filters on /agent.
 
@@ -56,10 +55,15 @@ test.describe('Agent dashboard: Created and Visibility filters', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'agent.smith@example.com');
     await page.goto(`/agent?q=${MARK}`);
-    await openViewsFilters(page);
-    const panel = page.getByTestId('views-and-filters-panel');
-    await selectSurveyDropdown(panel, 'privacy', 'Public');
-    await applyFilters(page, /privacy=public/);
+    const panel = page.getByTestId('filter-survey');
+    await panel.getByRole('button', { name: 'All Filters', exact: true }).click();
+    const modal = panel.locator('.sd-filter-modal');
+    const visibility = modal.getByRole('group', { name: 'Visibility', exact: true });
+    await modal.getByPlaceholder('Search in filters and presets').fill('Visibility', { timeout: 5000 });
+    await visibility.locator('.sd-dropdown__input-prefix-wrapper').click({ timeout: 5000 });
+    await page.getByText('Public', { exact: true }).click({ timeout: 5000 });
+    await modal.getByRole('button', { name: 'Show results', exact: true }).click();
+    await expectAgentFilters(page, /privacy=public/);
     await expect(page.getByTestId('agent-ticket-table').getByText(OLD_PUBLIC)).toBeVisible({ timeout: 20000 });
     await expect(page.getByTestId('agent-ticket-table').getByText(NEW_PRIVATE)).toHaveCount(0);
   });

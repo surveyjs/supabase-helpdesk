@@ -37,27 +37,32 @@ test.describe('Customer ticket product filter', () => {
     await expect(page.getByText(TITLE_A)).toBeVisible();
     await expect(page.getByText(TITLE_B)).toBeVisible();
 
-    await page.getByTestId('category-filter').selectOption(catA.id);
+    const filters = page.getByRole('group', { name: 'Ticket filters' });
+    await filters.getByRole('button', { name: 'Product', exact: true }).click();
+    await filters.getByRole('option', { name: catA.name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`category=${catA.id}`));
     await expect(page).toHaveURL(/q=Product\+Filter|q=Product%20Filter/);
     await expect(page.getByText(TITLE_A)).toBeVisible();
     await expect(page.getByText(TITLE_B)).toHaveCount(0);
 
-    // The status tabs keep the product filter.
-    await page.getByRole('link', { name: 'Open', exact: true }).click();
+    // The quick filters combine with each other and keep the search.
+    await filters.getByRole('button', { name: 'Status', exact: true }).click();
+    await filters.getByRole('option', { name: 'Open', exact: true }).click();
+    await expect(page).toHaveURL(/status=active/);
     await expect(page).toHaveURL(new RegExp(`category=${catA.id}`));
   });
 
   test('Public Tickets: product filter and the category shown on each row', async ({ page }) => {
     await loginViaForm(page, 'bob@example.com');
     await page.goto(`/tickets/public?category=${catA.id}&q=${encodeURIComponent('Product Filter')}`);
-    await expect(page.getByTestId('category-filter')).toHaveValue(catA.id);
+    const filters = page.getByRole('group', { name: 'Ticket filters' });
+    await expect(filters.getByRole('button', { name: `Product: ${catA.name}`, exact: true })).toBeVisible();
     const row = page.getByRole('listitem').filter({ hasText: TITLE_A });
     await expect(row).toBeVisible();
     await expect(row.getByTestId('ticket-category')).toHaveText(catA.name);
     await expect(page.getByText(TITLE_B)).toHaveCount(0);
 
-    await page.getByTestId('category-filter').selectOption('');
+    await filters.getByRole('button', { name: 'Clear Product', exact: true }).click();
     await expect(page.getByText(TITLE_B)).toBeVisible();
   });
 });

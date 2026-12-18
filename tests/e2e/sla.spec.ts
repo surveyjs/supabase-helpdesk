@@ -138,14 +138,14 @@ test.describe('SLA on Agent Dashboard', () => {
   test('agent dashboard shows SLA column header', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByText('SLA', { exact: true })).toBeVisible();
   });
 
   test('SLA Risk sort option is available', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
     // Expand the consolidated Views & Filters panel
     await openViewsFilters(page);
@@ -156,7 +156,7 @@ test.describe('SLA on Agent Dashboard', () => {
   test('sorting by SLA Risk works', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent?sort=sla');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
     await expect(page).toHaveURL(/sort=sla/);
     const resultText = await page.getByTestId('result-count').textContent();

@@ -517,7 +517,6 @@ export function MarkdownEditor({
     <div data-testid="markdown-editor" ref={wrapperRef}>
       {/* Hidden textarea for form submission (keeps Server Action forms working) */}
       <textarea
-        id={id}
         name={name}
         value={value}
         required={required}

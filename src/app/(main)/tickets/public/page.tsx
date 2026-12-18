@@ -1,12 +1,9 @@
-import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
 import { requireAuth } from '@/lib/supabase/auth';
 import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
-import { StatusFilter } from '@/components/features/tickets/StatusFilter';
+import { CustomerTicketFilters } from '@/components/features/tickets/CustomerTicketFilters';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
-import { FollowedByMeFilter } from './FollowedByMeFilter';
-import { CategorySelect } from '@/components/features/tickets/CategorySelect';
 import { parseCategoryParam } from '@/lib/filters/category-param';
 import { toQuery } from '@/lib/utils/query-string';
 
@@ -33,6 +30,7 @@ export default async function PublicTicketsPage({
   let query = supabase
     .from('tickets')
     .select('id, title, slug, status, created_at, updated_at, category:categories(name), ticket_followers()', { count: 'exact' })
+    .is('merged_into_id', null)
     .eq('is_private', false)
     .order('updated_at', { ascending: false });
 
@@ -83,58 +81,36 @@ export default async function PublicTicketsPage({
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-semibold text-gray-900">Public Tickets</h1>
-        <Link
-          href="/tickets"
-          className="text-sm text-blue-600 hover:text-blue-800"
-        >
-          ← Back to My Tickets
-        </Link>
+      <h1 className="mb-6 text-2xl font-semibold text-gray-900">Public Tickets</h1>
+
+      <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4">
+        <form method="get" action="/tickets/public" className="mb-3">
+          {statusFilter !== 'all' && (
+            <input type="hidden" name="status" value={statusFilter} />
+          )}
+          {followedByMe && <input type="hidden" name="followed" value="1" />}
+          {category && <input type="hidden" name="category" value={category} />}
+          <div className="flex gap-2">
+            <TicketSearchField
+              label="Search public tickets"
+              search={search}
+              clearHref={`/tickets/public${toQuery({ ...linkParams, q: '' })}`}
+            />
+            <button
+              type="submit"
+              className="px-3 h-[36px] text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
+            >
+              Search
+            </button>
+          </div>
+        </form>
+
+        <CustomerTicketFilters
+          categories={categories ?? []}
+          basePath="/tickets/public"
+          searchParams={linkParams}
+        />
       </div>
-
-      <form method="get" action="/tickets/public" className="mb-4 space-y-3">
-        {statusFilter !== 'all' && (
-          <input type="hidden" name="status" value={statusFilter} />
-        )}
-        {followedByMe && <input type="hidden" name="followed" value="1" />}
-        {category && <input type="hidden" name="category" value={category} />}
-        <div className="flex flex-wrap gap-2 max-w-2xl">
-          <TicketSearchField
-            label="Search public tickets"
-            search={search}
-            clearHref={`/tickets/public${toQuery({ ...linkParams, q: '' })}`}
-          />
-          <button
-            type="submit"
-            className="px-3 h-[36px] text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
-          >
-            Search
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <StatusFilter
-            current={statusFilter}
-            basePath="/tickets/public"
-            searchParams={linkParams}
-          />
-          <CategorySelect
-            categories={categories ?? []}
-            current={category}
-            basePath="/tickets/public"
-            searchParams={linkParams}
-          />
-          <FollowedByMeFilter checked={followedByMe} />
-        </div>
-      </form>
-
-      <form id="public-tickets-followed-filter" method="get" action="/tickets/public">
-        {Object.entries(linkParams).filter(([name]) => name !== 'followed').map(([name, value]) => (
-          <input key={name} type="hidden" name={name} value={value} />
-        ))}
-        {!followedByMe && <input type="hidden" name="followed" value="1" />}
-      </form>
 
       {ticketsForList.length > 0 ? (
         <TicketList tickets={ticketsForList} showRelativeTime />

@@ -35,6 +35,15 @@
   --sjs2-color-bg-neutral-tertiary-dim: var(--color-muted);
 }
 
+.ticket-filter-control .sd-root-modern {
+  background-color: transparent;
+  --sjs2-layout-component-survey-box-gap-vertical: 0px;
+}
+
+.ticket-filter-control .sd-filter-modal.sv-popup--modal-popup:not(.sd-filter-modal--mobile) {
+  padding-block: var(--sjs2-spacing-x400);
+}
+
 /* Navigation bar (Prev / Next / Complete).
  * V3 renders these as `.sd-action--brand.sd-action--tertiary-surface`, which
  * labels every button in the brand colour. Mute the secondary ones so only

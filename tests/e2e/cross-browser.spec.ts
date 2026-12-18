@@ -87,7 +87,7 @@ test.describe('Cross-Browser Smoke Tests', () => {
     // session-cookie reload that briefly renders the login form body.
     await page.goto('/agent');
     await expect(
-      page.getByRole('link', { name: 'Agent Dashboard' }),
+      page.getByRole('link', { name: 'Dashboard', exact: true }),
     ).toBeVisible({ timeout: 15000 });
 
     // Canned responses

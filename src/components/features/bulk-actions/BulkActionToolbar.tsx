@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { useBulkSelect } from './BulkSelectProvider';
 import {
   bulkChangeStatus,
@@ -36,6 +36,7 @@ export function BulkActionToolbar({
   const { selectedIds, clearSelection } = useBulkSelect();
   const [isPending, startTransition] = useTransition();
   const [activeAction, setActiveAction] = useState<string | null>(null);
+  const closeDialogRef = useRef<HTMLDialogElement>(null);
 
   const count = selectedIds.size;
   if (count === 0) return null;
@@ -59,27 +60,67 @@ export function BulkActionToolbar({
         {count} ticket{count !== 1 ? 's' : ''} selected
       </span>
 
-      {/* Close */}
-      <form
-        action={(fd) => {
-          fd.append('ticket_ids', ticketIdsJson);
-          fd.append('new_status', 'closed');
-          handleAction(bulkChangeStatus, fd);
-        }}
+      <button
+        type="button"
+        disabled={isPending}
+        className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+        data-testid="bulk-close-btn"
+        aria-haspopup="dialog"
+        onClick={() => closeDialogRef.current?.showModal()}
       >
-        <button
-          type="submit"
-          disabled={isPending}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
-          data-testid="bulk-close-btn"
+        Close
+      </button>
+      <dialog
+        ref={closeDialogRef}
+        role="alertdialog"
+        aria-labelledby="bulk-close-heading"
+        aria-describedby="bulk-close-description"
+        className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
+      >
+        <form
+          action={(fd) => {
+            if (isPending || !closeDialogRef.current?.open) return;
+            closeDialogRef.current.close();
+            fd.append('ticket_ids', ticketIdsJson);
+            fd.append('new_status', 'closed');
+            handleAction(bulkChangeStatus, fd);
+          }}
         >
-          Close
-        </button>
-      </form>
+          <div className="border-b border-gray-200 px-5 py-4">
+            <h2 id="bulk-close-heading" className="text-lg font-semibold">
+              Close {count} {count === 1 ? 'ticket' : 'tickets'}?
+            </h2>
+          </div>
+          <p id="bulk-close-description" className="px-5 py-4 text-sm text-gray-700">
+            {count === 1 ? 'The selected ticket will be marked as Closed.' : 'The selected tickets will be marked as Closed.'}
+          </p>
+          <div className="flex justify-end gap-2 px-5 pb-5">
+            <button
+              type="button"
+              onClick={() => closeDialogRef.current?.close()}
+              className="rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
+            >
+              Close {count === 1 ? 'ticket' : 'tickets'}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       {/* Change Status */}
       {activeAction === 'status' ? (
         <form
+          onSubmit={(event) => {
+            if (new FormData(event.currentTarget).get('new_status') !== 'closed') return;
+            event.preventDefault();
+            closeDialogRef.current?.showModal();
+          }}
           action={(fd) => {
             fd.append('ticket_ids', ticketIdsJson);
             handleAction(bulkChangeStatus, fd);

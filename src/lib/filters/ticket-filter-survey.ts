@@ -94,6 +94,32 @@ export function buildTicketFilterSurveyJson(
   return cloned;
 }
 
+const AGENT_QUICK_FILTERS = new Set(['status', 'agent', 'urgency', 'category', 'type', 'sort']);
+
+/** Reuse the dashboard template labels and database-backed choices in Filter Control. */
+export function buildAgentFilterFields(filterOptions: FilterOptions, template: SurveyJsonDefinition) {
+  const fields: Record<string, unknown>[] = [];
+  walkElements(buildTicketFilterSurveyJson(filterOptions, template), (question) => {
+    const { name, title, type, inputType, placeholder, choices } = question;
+    if (name === 'q' || !['text', 'dropdown', 'checkbox', 'tagbox'].includes(String(type))) return;
+    if (question.visible === false) return;
+    const multi = type === 'checkbox' || type === 'tagbox';
+    fields.push({
+      name,
+      title,
+      fieldType: type === 'text' ? 'text' : 'dropdown',
+      showInQuickFilters: typeof name === 'string' && AGENT_QUICK_FILTERS.has(name),
+      inputType,
+      placeholder,
+      choices: Array.isArray(choices)
+        ? choices.filter((choice) => choice !== '' && (!isRecord(choice) || choice.value !== ''))
+        : undefined,
+      operators: name === 'urgency' ? ['anyof', 'equal'] : [multi ? 'anyof' : name === 'email' ? 'contains' : 'equal'],
+    });
+  });
+  return fields;
+}
+
 /**
  * Read the `defaultValue` of the `sort` question from the stored template,
  * if present. Used by the server to compute SQL ORDER BY for the initial

@@ -2,6 +2,7 @@ import { createServerClient } from '@/lib/supabase/server';
 import { requireAuth } from '@/lib/supabase/auth';
 import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
+import { TicketListLoadError } from '@/components/features/tickets/TicketListLoadError';
 import { CustomerTicketFilters } from '@/components/features/tickets/CustomerTicketFilters';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
 import { parseCategoryParam } from '@/lib/filters/category-param';
@@ -22,9 +23,10 @@ export default async function PublicTicketsPage({
   const search = (params.q as string) ?? '';
   const requestedPage = Math.max(1, parseInt((params.page as string) ?? '1', 10) || 1);
   const category = parseCategoryParam(params.category);
-  const followedByMe = params.followed === '1';
+  const followedFilter = params.followed === '1' || params.followed === '0' ? params.followed : undefined;
+  const hasSearchOrFilters = Boolean(search.trim() || category || followedFilter || statusFilter === 'active' || statusFilter === 'closed');
 
-  const { data: categories } = await supabase.from('categories').select('id, name').order('name');
+  const { data: categories, error: categoryError } = await supabase.from('categories').select('id, name').order('name');
 
   // Build query — public tickets only
   let query = supabase
@@ -36,8 +38,11 @@ export default async function PublicTicketsPage({
 
   // Product (category) filter (#120)
   if (category) query = query.eq('category_id', category);
-  if (followedByMe) {
-    query = query.eq('ticket_followers.user_id', user.id).not('ticket_followers', 'is', null);
+  if (followedFilter) {
+    query = query.eq('ticket_followers.user_id', user.id);
+    query = followedFilter === '1'
+      ? query.not('ticket_followers', 'is', null)
+      : query.is('ticket_followers', null);
   }
 
   // Status filter
@@ -59,12 +64,13 @@ export default async function PublicTicketsPage({
     return query.range(from, from + PAGE_SIZE - 1);
   };
 
-  let { data: tickets, count } = await fetchPage(requestedPage);
-  if (requestedPage > 1 && (tickets ?? []).length === 0) {
+  let { data: tickets, count, error: ticketError, status } = await fetchPage(requestedPage);
+  if (requestedPage > 1 && ((!ticketError && (tickets ?? []).length === 0) || status === 416)) {
     const probe = await fetchPage(1);
     const lastPage = clampPage(requestedPage, Math.ceil((probe.count ?? 0) / PAGE_SIZE));
-    ({ data: tickets, count } = lastPage === 1 ? probe : await fetchPage(lastPage));
+    ({ data: tickets, count, error: ticketError } = probe.error || lastPage === 1 ? probe : await fetchPage(lastPage));
   }
+  const loadFailed = Boolean(ticketError || categoryError);
   const totalPages = Math.ceil((count ?? 0) / PAGE_SIZE);
   const currentPage = clampPage(requestedPage, totalPages);
 
@@ -72,7 +78,7 @@ export default async function PublicTicketsPage({
   if (statusFilter !== 'all') linkParams.status = statusFilter;
   if (search) linkParams.q = search;
   if (category) linkParams.category = category;
-  if (followedByMe) linkParams.followed = '1';
+  if (followedFilter) linkParams.followed = followedFilter;
 
   const ticketsForList = (tickets ?? []).map((t) => {
     const cat = Array.isArray(t.category) ? t.category[0] : t.category;
@@ -88,7 +94,7 @@ export default async function PublicTicketsPage({
           {statusFilter !== 'all' && (
             <input type="hidden" name="status" value={statusFilter} />
           )}
-          {followedByMe && <input type="hidden" name="followed" value="1" />}
+          {followedFilter && <input type="hidden" name="followed" value={followedFilter} />}
           {category && <input type="hidden" name="category" value={category} />}
           <div className="flex gap-2">
             <TicketSearchField
@@ -112,22 +118,22 @@ export default async function PublicTicketsPage({
         />
       </div>
 
-      {ticketsForList.length > 0 ? (
-        <TicketList tickets={ticketsForList} showRelativeTime />
-      ) : (
-        <div className="py-12 text-center">
-          <h2 className="text-lg font-semibold text-gray-900">Nothing found</h2>
-          <p className="mt-1 text-sm text-gray-600">Try changing the query or filters</p>
-        </div>
+      {loadFailed ? <TicketListLoadError /> : (
+        <>
+          <TicketList
+            tickets={ticketsForList}
+            showRelativeTime
+            emptyMessage={hasSearchOrFilters ? 'No tickets match your search and filters.' : 'No public tickets yet.'}
+          />
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            basePath="/tickets/public"
+            searchParams={linkParams}
+            pageSize={PAGE_SIZE}
+          />
+        </>
       )}
-
-      <Pagination
-        currentPage={currentPage}
-        totalPages={totalPages}
-        basePath="/tickets/public"
-        searchParams={linkParams}
-        pageSize={PAGE_SIZE}
-      />
     </div>
   );
 }

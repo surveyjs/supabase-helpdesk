@@ -15,8 +15,7 @@ const TONE_CLASSES: Record<TicketDetailSaveStatusTone, string> = {
 
 /**
  * Renders the sidebar autosave status (Saving…/Saved/error) emitted by
- * {@link TicketSidebarSurvey}. Lives on the ticket-number header line so the
- * save state is easy to notice (issue #77).
+ * {@link TicketSidebarSurvey} above the form.
  */
 export function TicketSaveStatus({ ticketId }: { ticketId: string }) {
   const [state, setState] = useState<{ tone: TicketDetailSaveStatusTone; message: string }>({

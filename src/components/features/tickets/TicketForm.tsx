@@ -557,17 +557,26 @@ export function TicketForm({
       )}
 
       {showPrivacyControl && (
-        <div className="flex items-center gap-2">
+        <div className="group grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
           <input
             id="is_private"
             name="is_private"
             type="checkbox"
             defaultChecked={initialPrivate ?? defaultPrivate}
             className="form-checkbox"
+            aria-describedby="ticket-privacy-help"
           />
-          <label htmlFor="is_private" className="text-sm text-gray-700">
-            Private ticket (only visible to you, your teammates, and agents)
+          <label htmlFor="is_private" className="text-sm font-medium text-gray-700">
+            Private ticket
           </label>
+          <p id="ticket-privacy-help" className="col-start-2 text-sm text-gray-600">
+            <span className="hidden group-has-checked:inline">
+              Only you, your teammates, and support agents can see this ticket.
+            </span>
+            <span className="group-has-checked:hidden">
+              This ticket will appear in Public Tickets.
+            </span>
+          </p>
         </div>
       )}
 

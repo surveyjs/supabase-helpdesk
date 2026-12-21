@@ -2,9 +2,9 @@ import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { createServerClient } from './server';
 
-/** Where a freshly signed-in user lands: agents/admins go straight to /agent (page `/` would redirect them there anyway). */
+/** Default landing page for a freshly signed-in user. */
 export function homePathForRole(role: string | null | undefined): string {
-  return role === 'agent' || role === 'admin' ? '/agent' : '/';
+  return role === 'agent' || role === 'admin' ? '/agent' : '/tickets';
 }
 
 // React cache() memoises per server request only (never across requests or users), so the

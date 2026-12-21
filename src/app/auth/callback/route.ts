@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase/server';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { homePathForRole } from '@/lib/supabase/auth';
+import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
 
 // Allowlist of valid internal redirect paths for the auth callback
 const ALLOWED_NEXT_PATHS = ['/', '/reset-password', '/tickets'];
@@ -36,14 +37,8 @@ export async function GET(request: NextRequest) {
   let errorDetail = sanitizeErrorDetail(searchParams.get('error_description') ?? searchParams.get('error'));
   const rawNext = searchParams.get('next') ?? '/';
 
-  // Validate the `next` parameter to prevent open redirects:
-  // must start with '/' (relative), must not start with '//' (protocol-relative),
-  // and must be in the allowlist of known internal paths.
-  const next = (
-    rawNext.startsWith('/')
-    && !rawNext.startsWith('//')
-    && ALLOWED_NEXT_PATHS.includes(rawNext)
-  ) ? rawNext : '/';
+  const ticketPath = ticketReturnPath(rawNext);
+  const next = ticketPath ?? (ALLOWED_NEXT_PATHS.includes(rawNext) ? rawNext : '/');
 
   if (code) {
     const supabase = await createServerClient();
@@ -107,6 +102,7 @@ export async function GET(request: NextRequest) {
   loginUrl.search = '';
   loginUrl.searchParams.set('error', 'auth_callback_error');
   loginUrl.searchParams.set('no_redirect', 'true');
+  if (ticketPath) loginUrl.searchParams.set('next', ticketPath);
   if (errorDetail) loginUrl.searchParams.set('error_detail', errorDetail);
   return redirectRelative(loginUrl);
 }

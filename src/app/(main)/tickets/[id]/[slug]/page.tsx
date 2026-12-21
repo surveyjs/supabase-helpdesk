@@ -57,8 +57,6 @@ import { SHORTCUTS_SETTING_KEY, SHORTCUT_ACTIONS, resolveShortcuts } from '@/lib
 import { convertPostKind } from '@/lib/actions/agent';
 import { ChangeOwnerControl } from './ChangeOwnerControl';
 import { TicketDetailsPanel } from './TicketDetailsPanel';
-import { TICKET_DETAILS_COLLAPSED_COOKIE } from './ticket-details-cookie';
-import { cookies } from 'next/headers';
 import {
   injectCustomFieldsPanel,
   canViewCustomField,
@@ -142,6 +140,29 @@ export default async function TicketDetailPage({
     .single();
 
   const isAgent = profile?.role === 'agent' || profile?.role === 'admin';
+  let mergeDestination: { id: number; href: string } | null = null;
+  if (!isAgent && ticket.merged_into_id) {
+    // Use the viewer's session for each hop so private destinations stay private.
+    const visited = new Set([ticket.id]);
+    let destinationId: number | null = ticket.merged_into_id;
+    while (destinationId !== null && !visited.has(destinationId)) {
+      visited.add(destinationId);
+      const { data: destination } = await supabase
+        .from('tickets')
+        .select('id, title, merged_into_id')
+        .eq('id', destinationId)
+        .maybeSingle();
+      if (!destination) break;
+      if (!destination.merged_into_id) {
+        mergeDestination = {
+          id: destination.id,
+          href: `/tickets/${destination.id}/${generateSlug(destination.title)}`,
+        };
+        break;
+      }
+      destinationId = destination.merged_into_id;
+    }
+  }
   const viewerTier = Array.isArray(profile?.tier) ? profile?.tier[0] : profile?.tier;
   const nowIso = new Date().toISOString();
   const tierExpired = !!profile?.tier_expires_at && profile.tier_expires_at < nowIso;
@@ -217,9 +238,6 @@ export default async function TicketDetailPage({
     `)
     .eq('ticket_id', ticket.id)
     .order('created_at', { ascending: true });
-
-  const detailsCollapsed =
-    !isAgent && (await cookies()).get(TICKET_DETAILS_COLLAPSED_COOKIE)?.value === '1';
 
   // Fetch activity log
   const { data: activityLog } = await supabase
@@ -1007,14 +1025,34 @@ export default async function TicketDetailPage({
       {/* Merge banner */}
       {ticket.merged_into_id && (
         <div className="mb-4 p-4 rounded bg-blue-50 border border-blue-200 text-blue-800 text-sm" data-testid="merge-banner">
-          This ticket has been merged into{' '}
-          <Link
-            href={`/tickets/${ticket.merged_into_id}/redirect`}
-            className="text-blue-600 hover:text-blue-800 font-medium"
-          >
-            #{ticket.merged_into_id}
-          </Link>
-          . All posts have been moved. Please continue the conversation there.
+          {isAgent ? (
+            <>
+              This ticket has been merged into{' '}
+              <Link
+                href={`/tickets/${ticket.merged_into_id}/redirect`}
+                className="text-blue-600 hover:text-blue-800 font-medium"
+              >
+                #{ticket.merged_into_id}
+              </Link>
+              . All posts have been moved. Please continue the conversation there.
+            </>
+          ) : (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <p>
+                {mergeDestination
+                  ? <>This ticket was merged into ticket <strong>#{mergeDestination.id}</strong>.</>
+                  : 'This ticket was merged with another support request.'}
+              </p>
+              {mergeDestination && (
+                <Link
+                  href={mergeDestination.href}
+                  className="inline-flex w-full justify-center rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 sm:w-auto sm:shrink-0"
+                >
+                  Continue the conversation
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1077,11 +1115,11 @@ export default async function TicketDetailPage({
         </div>
 
         {/* RIGHT: Sidebar */}
-        <TicketDetailsPanel canCollapse={!isAgent} initialCollapsed={detailsCollapsed}>
+        <TicketDetailsPanel>
           <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
             {/* Autosave status (issue #77) */}
             {hasAnySidebarSurveyField && (
-              <div className={`mb-3 flex items-center justify-end gap-2 ${isAgent ? 'has-[span:empty]:mb-0' : ''}`}>
+              <div className="mb-3 flex items-center justify-end gap-2 has-[span:empty]:mb-0">
                 <TicketSaveStatus ticketId={ticket.id} />
               </div>
             )}

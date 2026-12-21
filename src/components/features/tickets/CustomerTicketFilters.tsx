@@ -21,6 +21,11 @@ const statusChoices = [
   { value: 'closed', text: 'Closed' },
 ];
 
+const followedChoices = [
+  { value: '1', text: 'Yes' },
+  { value: '0', text: 'No' },
+];
+
 export function CustomerTicketFilters({ categories, searchParams, basePath }: CustomerTicketFiltersProps) {
   const router = useRouter();
   const isPublic = basePath === '/tickets/public';
@@ -33,7 +38,7 @@ export function CustomerTicketFilters({ categories, searchParams, basePath }: Cu
         ? [{ name: 'category', title: 'Product', choices: products.map(({ id, name }) => ({ value: id, text: name })) }]
         : []),
       ...(isPublic
-        ? [{ name: 'followed', title: 'Followed by me', choices: [{ value: '1', text: 'Followed by me' }] }]
+        ? [{ name: 'followed', title: 'Followed by me', choices: followedChoices }]
         : []),
     ];
 

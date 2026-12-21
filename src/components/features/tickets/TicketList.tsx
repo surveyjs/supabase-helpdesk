@@ -8,27 +8,32 @@ type TicketEntry = {
   title: string;
   slug: string;
   status: string;
+  merged_into_id?: number | null;
   updated_at: string;
   created_at?: string;
   creator_name?: string;
   category_name?: string | null;
 };
 
-export function TicketList({ tickets, showCreator, showRelativeTime }: {
+export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessage, showCreateFirstTicket }: {
   tickets: TicketEntry[];
   showCreator?: boolean;
   showRelativeTime?: boolean;
+  emptyMessage: string;
+  showCreateFirstTicket?: boolean;
 }) {
   if (tickets.length === 0) {
     return (
       <div className="text-center py-12 text-gray-500">
-        <p className="text-lg">No tickets found.</p>
-        <Link
-          href="/tickets/new"
-          className="mt-4 inline-block text-blue-600 hover:text-blue-800 text-sm"
-        >
-          Create your first ticket
-        </Link>
+        <p className="text-lg">{emptyMessage}</p>
+        {showCreateFirstTicket && (
+          <Link
+            href="/tickets/new"
+            className="mt-4 inline-flex rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+          >
+            Create your first ticket
+          </Link>
+        )}
       </div>
     );
   }
@@ -61,7 +66,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime }: {
                   ? 'col-span-3 min-w-0 sm:col-span-1'
                   : 'flex min-w-0 items-center gap-3'
                 }>
-                  {!showCreated && <Badge variant="status" value={ticket.status} />}
+                  {!showCreated && <Badge variant="status" value={ticket.merged_into_id ? 'merged' : ticket.status} />}
                   <span className="block truncate text-sm font-medium text-gray-900">
                     {ticket.title}
                   </span>
@@ -90,7 +95,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime }: {
                 </div>
                 {showCreated && (
                   <div>
-                    <Badge variant="status" value={ticket.status} />
+                    <Badge variant="status" value={ticket.merged_into_id ? 'merged' : ticket.status} />
                   </div>
                 )}
                 {showCreated && (

@@ -4,6 +4,7 @@ import { createServerClient, createServiceRoleClient } from '@/lib/supabase/serv
 import { redirect } from 'next/navigation';
 import { homePathForRole } from '@/lib/supabase/auth';
 import { runtimeConfig } from '@/lib/runtime-config';
+import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
 
 export type AuthState = {
   error?: string;
@@ -99,7 +100,7 @@ export async function login(_prev: AuthState, formData: FormData): Promise<AuthS
     }).eq('email', email.toLowerCase());
   }
 
-  redirect(homePathForRole(role));
+  redirect(ticketReturnPath(formData.get('next')) ?? homePathForRole(role));
 }
 
 export async function signup(_prev: AuthState, formData: FormData): Promise<AuthState> {
@@ -151,7 +152,7 @@ export async function signup(_prev: AuthState, formData: FormData): Promise<Auth
   // Auto-confirmed (enable_confirmations = false) → redirect to home
   if (data.session) {
     // New self-signups are always customers.
-    redirect('/');
+    redirect(homePathForRole('customer'));
   }
 
   return { message: 'Check your email for a confirmation link.' };

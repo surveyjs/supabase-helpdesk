@@ -297,7 +297,6 @@ test.describe('Ticket thread layout', () => {
     await page.goto(url);
 
     const sidebar = page.getByTestId('ticket-sidebar');
-    await expect(sidebar).toHaveAttribute('data-collapsed', 'false');
     await expect(sidebar.getByTestId('ticket-sidebar-survey')).toBeVisible();
     await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
     const tabs = page.getByRole('tablist');
@@ -308,33 +307,23 @@ test.describe('Ticket thread layout', () => {
     expect(sidebarBox.x).toBeGreaterThan(tabsBox.x);
   });
 
-  test('customer ticket details panel collapses, stays collapsed after a reload, and expands again (#114)', async ({ page }) => {
+  test('customer ticket details stay open even with a legacy collapsed preference', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'alice@example.com');
+    await page.context().addCookies([{
+      name: 'hd_ticket_details_collapsed',
+      value: '1',
+      url: page.url(),
+    }]);
     await page.goto(url);
     const sidebar = page.getByTestId('ticket-sidebar');
-    const toggle = page.getByTestId('ticket-details-toggle');
     const details = sidebar.getByRole('heading', { name: 'People', exact: true });
     await expect(details).toBeVisible();
-    const mainBefore = (await page.getByTestId('ticket-main-content').boundingBox())!.width;
-
-    await toggle.click();
-    await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(details).toBeHidden();
-    // The thread takes the freed width.
-    await expect.poll(async () => (await page.getByTestId('ticket-main-content').boundingBox())!.width)
-      .toBeGreaterThan(mainBefore + 200);
-
+    await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'true');
-    await expect(details).toBeHidden();
-
-    await page.getByTestId('ticket-details-toggle').click();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'false');
     await expect(details).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'false');
+    await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
   });
 
   test('sidebar details are labelled sections with h3 headings and paired dt/dd', async ({ page }) => {

@@ -19,6 +19,7 @@ type CannedResponse = {
 };
 
 const initialState: CannedResponseActionState = {};
+const updatedDateFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' });
 
 function CannedResponseForm({
   response,
@@ -181,9 +182,9 @@ export function CannedResponseList({
                   <span className="text-xs text-gray-500">
                     by {r.author?.display_name ?? 'Unknown'}
                   </span>
-                  <span className="text-xs text-gray-500">
-                    {new Date(r.updated_at).toLocaleDateString()}
-                  </span>
+                  <time dateTime={r.updated_at} className="text-xs text-gray-500">
+                    {updatedDateFormatter.format(new Date(r.updated_at))}
+                  </time>
                 </div>
               </div>
               <div className="flex gap-2">

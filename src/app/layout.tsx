@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { connection } from "next/server";
-import { runtimeConfigScript } from "@/lib/runtime-config";
+import { browserRuntimeConfig } from "@/lib/runtime-config";
 import { getBranding } from "@/lib/branding-server";
 import { brandingCss } from "@/lib/branding";
 import "./globals.css";
@@ -34,7 +34,7 @@ export default async function RootLayout({
       className={`${GeistSans.variable} ${GeistMono.variable} h-full antialiased`}
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: runtimeConfigScript() }} />
+        <meta name="helpdesk-runtime-config" content={JSON.stringify(browserRuntimeConfig())} />
         {/* Primary colour from Admin > Appearance (#2); only a validated #rrggbb reaches it. */}
         {themeCss && <style data-testid="branding-css" dangerouslySetInnerHTML={{ __html: themeCss }} />}
       </head>

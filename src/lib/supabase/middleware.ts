@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
 import { runtimeConfig } from '@/lib/runtime-config';
+import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
 
 const AUTH_ROUTES = ['/login', '/signup', '/forgot-password'];
 
@@ -32,14 +33,17 @@ export async function updateSession(request: NextRequest) {
     }
   );
   const { data: { user } } = await supabase.auth.getUser();
+  const pathname = request.nextUrl.pathname;
 
   // Redirect authenticated users away from auth pages
-  if (user && AUTH_ROUTES.includes(request.nextUrl.pathname)) {
-    return NextResponse.redirect(new URL('/', request.url));
+  if (user && AUTH_ROUTES.includes(pathname)) {
+    const destination = pathname === '/login' ? ticketReturnPath(request.nextUrl.searchParams.get('next')) : undefined;
+    const response = NextResponse.redirect(new URL(destination ?? '/', request.url));
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
   }
 
   // Redirect unauthenticated users away from protected routes
-  const pathname = request.nextUrl.pathname;
   if (!user) {
     const isPublic = PUBLIC_ROUTES.includes(pathname)
       || pathname.startsWith('/_next/')
@@ -49,7 +53,10 @@ export async function updateSession(request: NextRequest) {
       || pathname === '/';
 
     if (!isPublic && isProtected) {
-      return NextResponse.redirect(new URL('/login', request.url));
+      const loginUrl = new URL('/login', request.url);
+      const destination = ticketReturnPath(pathname);
+      if (destination) loginUrl.searchParams.set('next', destination);
+      return NextResponse.redirect(loginUrl);
     }
   }
 

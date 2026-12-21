@@ -44,6 +44,12 @@
   padding-block: var(--sjs2-spacing-x400);
 }
 
+/* The ticket card already provides the top inset. The survey's gap token
+ * also controls spacing between form sections, so adjust only padding. */
+.ticket-sidebar-survey .sd-body {
+  padding-top: 0;
+}
+
 /* Navigation bar (Prev / Next / Complete).
  * V3 renders these as `.sd-action--brand.sd-action--tertiary-surface`, which
  * labels every button in the brand colour. Mute the secondary ones so only

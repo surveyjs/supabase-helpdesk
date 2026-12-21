@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useTransition } from 'react';
+import { useId, useRef, useState, useTransition, type RefObject } from 'react';
 import { useBulkSelect } from './BulkSelectProvider';
 import {
   bulkChangeStatus,
@@ -24,6 +24,71 @@ interface Tag {
   color: string;
 }
 
+function BulkConfirmationDialog({
+  dialogRef,
+  count,
+  verb,
+  description,
+  isPending,
+  onConfirm,
+  confirmTestId,
+}: {
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  count: number;
+  verb: 'Close' | 'Delete';
+  description: string;
+  isPending: boolean;
+  onConfirm: (formData: FormData) => void;
+  confirmTestId?: string;
+}) {
+  const id = useId();
+  const ticketLabel = count === 1 ? 'ticket' : 'tickets';
+
+  return (
+    <dialog
+      ref={dialogRef}
+      role="alertdialog"
+      aria-labelledby={`${id}-heading`}
+      aria-describedby={`${id}-description`}
+      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
+    >
+      <form
+        action={(formData) => {
+          if (isPending || !dialogRef.current?.open) return;
+          dialogRef.current.close();
+          onConfirm(formData);
+        }}
+      >
+        <div className="border-b border-gray-200 px-5 py-4">
+          <h2 id={`${id}-heading`} className="text-lg font-semibold">
+            {verb} {count} {ticketLabel}?
+          </h2>
+        </div>
+        <p id={`${id}-description`} className="px-5 py-4 text-sm text-gray-700">
+          {description}
+        </p>
+        <div className="flex justify-end gap-2 px-5 pb-5">
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+            className="rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isPending}
+            className="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
+            data-testid={confirmTestId}
+          >
+            {verb} {ticketLabel}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 export function BulkActionToolbar({
   agents,
   tags,
@@ -37,6 +102,7 @@ export function BulkActionToolbar({
   const [isPending, startTransition] = useTransition();
   const [activeAction, setActiveAction] = useState<string | null>(null);
   const closeDialogRef = useRef<HTMLDialogElement>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
   const count = selectedIds.size;
   if (count === 0) return null;
@@ -70,48 +136,18 @@ export function BulkActionToolbar({
       >
         Close
       </button>
-      <dialog
-        ref={closeDialogRef}
-        role="alertdialog"
-        aria-labelledby="bulk-close-heading"
-        aria-describedby="bulk-close-description"
-        className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
-      >
-        <form
-          action={(fd) => {
-            if (isPending || !closeDialogRef.current?.open) return;
-            closeDialogRef.current.close();
-            fd.append('ticket_ids', ticketIdsJson);
-            fd.append('new_status', 'closed');
-            handleAction(bulkChangeStatus, fd);
-          }}
-        >
-          <div className="border-b border-gray-200 px-5 py-4">
-            <h2 id="bulk-close-heading" className="text-lg font-semibold">
-              Close {count} {count === 1 ? 'ticket' : 'tickets'}?
-            </h2>
-          </div>
-          <p id="bulk-close-description" className="px-5 py-4 text-sm text-gray-700">
-            {count === 1 ? 'The selected ticket will be marked as Closed.' : 'The selected tickets will be marked as Closed.'}
-          </p>
-          <div className="flex justify-end gap-2 px-5 pb-5">
-            <button
-              type="button"
-              onClick={() => closeDialogRef.current?.close()}
-              className="rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isPending}
-              className="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
-            >
-              Close {count === 1 ? 'ticket' : 'tickets'}
-            </button>
-          </div>
-        </form>
-      </dialog>
+      <BulkConfirmationDialog
+        dialogRef={closeDialogRef}
+        count={count}
+        verb="Close"
+        description={count === 1 ? 'The selected ticket will be marked as Closed.' : 'The selected tickets will be marked as Closed.'}
+        isPending={isPending}
+        onConfirm={(fd) => {
+          fd.append('ticket_ids', ticketIdsJson);
+          fd.append('new_status', 'closed');
+          handleAction(bulkChangeStatus, fd);
+        }}
+      />
 
       {/* Change Status */}
       {activeAction === 'status' ? (
@@ -376,42 +412,30 @@ export function BulkActionToolbar({
 
       {/* Delete (admin only) */}
       {isAdmin && (
-        activeAction === 'delete' ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-red-600">Delete {count} ticket(s)?</span>
-            <form
-              action={(fd) => {
-                fd.append('ticket_ids', ticketIdsJson);
-                handleAction(bulkDelete, fd);
-              }}
-            >
-              <button
-                type="submit"
-                disabled={isPending}
-                className="px-2 py-1 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-                data-testid="bulk-delete-confirm-btn"
-              >
-                Confirm Delete
-              </button>
-            </form>
-            <button
-              type="button"
-              onClick={() => setActiveAction(null)}
-              className="text-xs text-gray-500"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
+        <>
           <button
             type="button"
-            onClick={() => setActiveAction('delete')}
-            className="px-3 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200"
+            disabled={isPending}
+            aria-haspopup="dialog"
+            onClick={() => deleteDialogRef.current?.showModal()}
+            className="px-3 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
             data-testid="bulk-delete-btn"
           >
             Delete
           </button>
-        )
+          <BulkConfirmationDialog
+            dialogRef={deleteDialogRef}
+            count={count}
+            verb="Delete"
+            description="This action cannot be undone. Closed tickets and tickets referenced by duplicates or merged tickets will be skipped."
+            isPending={isPending}
+            confirmTestId="bulk-delete-confirm-btn"
+            onConfirm={(fd) => {
+              fd.append('ticket_ids', ticketIdsJson);
+              handleAction(bulkDelete, fd);
+            }}
+          />
+        </>
       )}
 
       {/* Clear selection */}

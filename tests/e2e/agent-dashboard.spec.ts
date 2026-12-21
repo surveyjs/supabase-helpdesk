@@ -267,6 +267,48 @@ test.describe('Agent Dashboard', () => {
     await expect(ticketCheckboxes.nth(1)).toBeChecked();
   });
 
+  test('bulk delete asks for confirmation and skips closed tickets', async ({ page }) => {
+    const admin = createServiceRoleClient();
+    const email = 'admin@example.com';
+    const { data: creator } = await admin.from('profiles').select('id').eq('email', email).single();
+    const { data: type } = await admin.from('ticket_types').select('id').limit(1).single();
+    const subject = `BulkDeleteConfirmation${Date.now()}`;
+    const { data: tickets, error } = await admin.from('tickets').insert([
+      { title: `${subject} Open`, slug: `${subject.toLowerCase()}-open`, creator_id: creator!.id, type_id: type!.id, status: 'open' },
+      { title: `${subject} Closed`, slug: `${subject.toLowerCase()}-closed`, creator_id: creator!.id, type_id: type!.id, status: 'closed' },
+    ]).select('id, status');
+    if (error) throw new Error(error.message);
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginAs(page, email);
+      await page.goto(`/agent?q=${subject}`);
+      const table = page.getByTestId('agent-ticket-table');
+      const openTicket = table.getByTestId(`ticket-checkbox-${tickets.find(({ status }) => status === 'open')!.id}`);
+      const closedTicket = table.getByTestId(`ticket-checkbox-${tickets.find(({ status }) => status === 'closed')!.id}`);
+      await openTicket.check();
+      await closedTicket.check();
+
+      const deleteButton = page.getByTestId('bulk-delete-btn');
+      const confirmation = page.getByRole('alertdialog', { name: 'Delete 2 tickets?' });
+      await deleteButton.click();
+      await expect(confirmation).toBeVisible();
+      await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await confirmation.getByRole('button', { name: 'Cancel' }).click();
+      await expect(confirmation).toBeHidden();
+      await expect(deleteButton).toBeFocused();
+      await expect(openTicket).toBeChecked();
+      await expect(closedTicket).toBeChecked();
+
+      await deleteButton.click();
+      await confirmation.getByRole('button', { name: 'Delete tickets', exact: true }).click();
+      await expect(openTicket).toHaveCount(0);
+      await expect(closedTicket).toBeVisible();
+    } finally {
+      await admin.from('tickets').delete().in('id', tickets.map(({ id }) => id));
+    }
+  });
+
   test('bulk selection drops tickets hidden by a filter and keeps matching tickets', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAs(page, 'agent.smith@example.com');

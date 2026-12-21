@@ -170,7 +170,7 @@ export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors
   }, [ticketId, tone, message]);
 
   return (
-    <div data-testid="ticket-sidebar-survey">
+    <div className="ticket-sidebar-survey" data-testid="ticket-sidebar-survey">
       <div
         onBlur={(e) => {
           // Focus moving between fields inside the survey is handled by the

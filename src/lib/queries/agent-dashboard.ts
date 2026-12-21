@@ -11,6 +11,7 @@ import {
   isAllStatusSelected,
   normalizeStoredDefinition,
   ticketUrgencyValues,
+  filterIdValues,
   type TicketFilterData,
   type TicketFilterDefinition,
 } from '@/lib/filters/ticket-filter';
@@ -208,14 +209,14 @@ export async function getAgentTickets(filters: AgentTicketFilters): Promise<{
   if (filters.privacy === 'private') query = query.eq('is_private', true);
   else if (filters.privacy === 'public') query = query.eq('is_private', false);
 
-  // Category filter
-  if (filters.category) {
-    query = query.eq('category_id', filters.category);
+  // Category and Type filters: one id or several (#148)
+  const categoryIds = filterIdValues(filters.category);
+  if (categoryIds.length > 0) {
+    query = query.in('category_id', categoryIds);
   }
-
-  // Type filter
-  if (filters.type) {
-    query = query.eq('type_id', filters.type);
+  const typeIds = filterIdValues(filters.type);
+  if (typeIds.length > 0) {
+    query = query.in('type_id', typeIds);
   }
 
   // Assigned agent filter

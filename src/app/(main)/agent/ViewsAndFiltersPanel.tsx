@@ -11,6 +11,7 @@ import {
   isAllStatusSelected,
   dataToUrlParams,
   ticketUrgencyValues,
+  filterIdValues,
   type TicketFilterData,
   type TicketFilterDefinition,
 } from '@/lib/filters/ticket-filter';
@@ -159,10 +160,14 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
       for (const { name, operators } of filter.fields) {
         const value = data[name];
         const currentValue = filter.getFieldCondition(name)?.value;
-        if (name === 'urgency') {
-          const levels = ticketUrgencyValues(value);
-          if (levels.join(',') === ticketUrgencyValues(currentValue).join(',')) continue;
-          if (levels.length > 0) filter.setFieldCondition(name, 'anyof', levels);
+        // Fields that take several values (#148) are stored comma-separated.
+        const listValues = name === 'urgency'
+          ? ticketUrgencyValues
+          : name === 'type' || name === 'category' ? filterIdValues : null;
+        if (listValues) {
+          const values = listValues(value);
+          if (values.join(',') === listValues(currentValue).join(',')) continue;
+          if (values.length > 0) filter.setFieldCondition(name, 'anyof', values);
           else filter.clearFieldCondition(name);
           continue;
         }

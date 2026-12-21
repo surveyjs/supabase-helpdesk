@@ -19,6 +19,25 @@ export function ticketUrgencyValues(value: unknown): string[] {
   return TICKET_URGENCY_VALUES.filter((level) => values.includes(level));
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Type and Category filter values (#148): one id or several. Stored and put
+ * in URLs comma-separated, like urgency; the Filter control gives an array.
+ * Anything but a UUID is dropped.
+ */
+export function filterIdValues(value: unknown): string[] {
+  const values = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  const ids = values
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim())
+    .filter((v) => UUID.test(v));
+  return [...new Set(ids)];
+}
+
+/** Keys whose value is a list of ids, comma-separated in TicketFilterData. */
+export const ID_LIST_FILTER_KEYS = ['category', 'type'] as const;
+
 export type TicketFilterType = 'json' | 'ai';
 
 export type TicketFilterData = {
@@ -159,8 +178,11 @@ export function generateSqlFromJson(data: TicketFilterData): string {
   if (urgency.length === 1) conditions.push(`urgency = '${urgency[0]}'`);
   else if (urgency.length > 1) conditions.push(`urgency IN (${urgency.map((level) => `'${level}'`).join(', ')})`);
   if (data.severity) conditions.push(`severity = '${escapeSqlString(data.severity)}'`);
-  if (data.category) conditions.push(`category_id = '${escapeSqlString(data.category)}'`);
-  if (data.type) conditions.push(`type_id = '${escapeSqlString(data.type)}'`);
+  for (const [key, column] of [['category', 'category_id'], ['type', 'type_id']] as const) {
+    const ids = filterIdValues(data[key]);
+    if (ids.length === 1) conditions.push(`${column} = '${ids[0]}'`);
+    else if (ids.length > 1) conditions.push(`${column} IN (${ids.map((id) => `'${id}'`).join(', ')})`);
+  }
 
   if (data.agent === 'unassigned') {
     conditions.push('assigned_agent_id IS NULL');
@@ -302,8 +324,10 @@ function legacyFlatToData(flat: Record<string, string>): TicketFilterData {
   if (flat.email) data.email = flat.email;
   if (flat.urgency) data.urgency = flat.urgency;
   if (flat.severity) data.severity = flat.severity;
-  if (flat.category) data.category = flat.category;
-  if (flat.type) data.type = flat.type;
+  for (const key of ID_LIST_FILTER_KEYS) {
+    const ids = filterIdValues(flat[key]);
+    if (ids.length > 0) data[key] = ids.join(',');
+  }
   if (flat.agent) data.agent = flat.agent;
   if (flat.team) data.team = flat.team;
   if (flat.tier) data.tier = flat.tier;
@@ -329,10 +353,14 @@ export function normalizeFilterData(input: unknown): TicketFilterData {
   if (!input || typeof input !== 'object') return {};
   const obj = input as Record<string, unknown>;
   const out: TicketFilterData = {};
-  const stringKeys = ['q', 'email', 'severity', 'category', 'type', 'agent', 'team', 'tier', 'sort'] as const;
+  const stringKeys = ['q', 'email', 'severity', 'agent', 'team', 'tier', 'sort'] as const;
   for (const key of stringKeys) {
     const v = obj[key];
     if (typeof v === 'string' && v.length > 0) (out as Record<string, unknown>)[key] = v;
+  }
+  for (const key of ID_LIST_FILTER_KEYS) {
+    const ids = filterIdValues(obj[key]);
+    if (ids.length > 0) out[key] = ids.join(',');
   }
   const urgency = ticketUrgencyValues(obj.urgency);
   if (urgency.length > 0) out.urgency = urgency.join(',');
@@ -414,8 +442,10 @@ export function urlParamsToData(params: Record<string, string | string[] | undef
   if (flat.email) data.email = flat.email;
   if (flat.urgency) data.urgency = flat.urgency;
   if (flat.severity) data.severity = flat.severity;
-  if (flat.category) data.category = flat.category;
-  if (flat.type) data.type = flat.type;
+  for (const key of ID_LIST_FILTER_KEYS) {
+    const ids = filterIdValues(flat[key]);
+    if (ids.length > 0) data[key] = ids.join(',');
+  }
   if (flat.agent) data.agent = flat.agent;
   if (flat.team) data.team = flat.team;
   if (flat.tier) data.tier = flat.tier;

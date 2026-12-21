@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useState, useEffect, useRef } from 'react';
+import { startTransition, useActionState, useState, useEffect, useRef, type FormEvent } from 'react';
 import { createTicket, type TicketActionState } from '@/lib/actions/tickets';
 import { getSuggestedArticles } from '@/lib/actions/kb';
 import { autoCategorizeTicket, detectDuplicateTickets, type AutoCategorizeResult, type DuplicateTicket } from '@/lib/actions/ai';
@@ -262,12 +262,23 @@ export function TicketForm({
     }
   }, [pending, state]);
 
+  // React resets a form after an action passed as `<form action>` finishes,
+  // even when the server returns validation errors, so the user would lose
+  // the title, selects and custom fields they entered (#143). Dispatching
+  // the action from onSubmit skips that reset; a successful create redirects
+  // away anyway. `action` stays on the form for submits before hydration.
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    submittingRef.current = true;
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const formData = new FormData(e.currentTarget, submitter);
+    startTransition(() => formAction(formData));
+  }
+
   return (
     <form
       action={formAction}
-      onSubmit={() => {
-        submittingRef.current = true;
-      }}
+      onSubmit={handleSubmit}
       onChange={() => {
         dirtyRef.current = true;
       }}

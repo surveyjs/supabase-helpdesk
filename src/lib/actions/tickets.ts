@@ -72,13 +72,15 @@ export async function createTicket(
   }
 
   // Validate category_id if provided
+  let privateCategory = false;
   if (categoryId) {
     const { data: catExists } = await supabase
       .from('categories')
-      .select('id')
+      .select('id, is_private')
       .eq('id', categoryId)
       .single();
     if (!catExists) fieldErrors.category_id = 'Invalid category.';
+    privateCategory = catExists?.is_private === true;
   }
 
   if (Object.keys(fieldErrors).length > 0) return { fieldErrors };
@@ -144,7 +146,9 @@ export async function createTicket(
 
   const defaultPrivacy = defaultPrivacySetting?.value !== 'false';
   const allowPrivacyControl = privacyControlSetting?.value !== 'false';
-  const isPrivate = allowPrivacyControl ? privacyRaw : defaultPrivacy;
+  // Tickets in a private category are always private (#142; the database
+  // enforces it too).
+  const isPrivate = privateCategory || (allowPrivacyControl ? privacyRaw : defaultPrivacy);
 
   // Generate slug
   const slug = generateSlug(title);

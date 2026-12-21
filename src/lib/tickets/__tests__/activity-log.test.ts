@@ -98,6 +98,16 @@ describe('buildActivityDescriptor — comparison entries', () => {
     });
   });
 
+  it('privacy change caused by a private category says why (#142)', () => {
+    expect(build('privacy_changed', { from: false, to: true, reason: 'private_category' })).toMatchObject({
+      field: 'privacy',
+      oldValue: 'Public',
+      newValue: 'Private',
+      note: 'The category is private.',
+    });
+    expect(build('privacy_changed', { from: true, to: false }).note).toBeNull();
+  });
+
   it('title change quotes both sides', () => {
     expect(build('title_changed', { from: 'Old', to: 'New' })).toMatchObject({
       field: 'title',

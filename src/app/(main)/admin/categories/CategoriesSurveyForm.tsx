@@ -4,7 +4,7 @@ import { saveCategories } from '@/lib/actions/admin';
 import { AdminSurveyForm } from '@/components/features/survey/AdminSurveyForm';
 import categoriesSchema from '@/components/features/survey/form-json/admin/categories.json';
 
-type CategoryRow = { id?: string; name: string };
+type CategoryRow = { id?: string; name: string; is_private?: boolean };
 
 export function CategoriesSurveyForm({ initial }: { initial: CategoryRow[] }) {
   return (

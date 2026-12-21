@@ -56,7 +56,7 @@ export default async function NewTicketPage({
   // Fetch categories
   const { data: categories } = await supabase
     .from('categories')
-    .select('id, name')
+    .select('id, name, is_private')
     .order('name');
 
   // Fetch custom fields

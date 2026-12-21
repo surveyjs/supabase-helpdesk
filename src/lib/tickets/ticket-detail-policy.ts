@@ -16,6 +16,8 @@ export type TicketDetailPolicyInput = {
   isMerged: boolean;
   isOwner: boolean;
   isBlocked: boolean;
+  /** The ticket's category is private, so the ticket must stay private (#142). */
+  inPrivateCategory?: boolean;
   hasTypes: boolean;
   hasTags: boolean;
   tierKey: string | null;
@@ -111,12 +113,14 @@ export function computeTicketDetailFieldPolicy(
     editable: editableIfNotMerged(isAgent),
   };
 
-  // is_private (visibility)
+  // is_private (visibility) — fixed for tickets in a private category (#142)
   policy.is_private = {
     visible: true,
-    editable: editableIfNotMerged(
-      isAgent || (tierCaps.change_visibility && allow(tierRules.visibilityAllowedTiers, tierKey)),
-    ),
+    editable:
+      !input.inPrivateCategory &&
+      editableIfNotMerged(
+        isAgent || (tierCaps.change_visibility && allow(tierRules.visibilityAllowedTiers, tierKey)),
+      ),
   };
 
   // tag_ids

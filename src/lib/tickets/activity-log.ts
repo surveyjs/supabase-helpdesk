@@ -194,6 +194,8 @@ export function buildActivityDescriptor(
         field: 'privacy',
         oldValue: d.from ? 'Private' : 'Public',
         newValue: d.to ? 'Private' : 'Public',
+        // Set by the database when a ticket's category is private (#142).
+        note: d.reason === 'private_category' ? 'The category is private.' : null,
       };
     case 'agent_assigned':
       return { actorName, field: 'assignee', oldValue: 'Unassigned', newValue: agentLabel(d.agent_id) };

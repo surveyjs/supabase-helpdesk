@@ -13,7 +13,7 @@ import Link from 'next/link';
 const initialState: TicketActionState = {};
 
 type TicketType = { id: string; name: string; is_default: boolean };
-type Category = { id: string; name: string };
+type Category = { id: string; name: string; is_private?: boolean };
 type CustomField = {
   id: string;
   name: string;
@@ -96,6 +96,12 @@ export function TicketForm({
   const [aiCategorizePending, setAiCategorizePending] = useState(false);
   const [aiCategorized, setAiCategorized] = useState(false);
   const [userModifiedFields, setUserModifiedFields] = useState<Set<string>>(new Set());
+
+  // Tickets in a private category are always private (#142): the Private box
+  // is checked and locked while such a category is selected.
+  const [categoryId, setCategoryId] = useState(initialCategory ?? '');
+  const [privateChoice, setPrivateChoice] = useState(initialPrivate ?? defaultPrivate);
+  const privateCategory = categories.find((c) => c.id === categoryId && c.is_private);
 
   // AI duplicate detection state
   const [duplicateTickets, setDuplicateTickets] = useState<DuplicateTicket[]>([]);
@@ -204,7 +210,10 @@ export function TicketForm({
     }
     if (result.suggestedCategoryId && !userModifiedFields.has('category_id')) {
       const catEl = document.getElementById('category_id') as HTMLSelectElement | null;
-      if (catEl) catEl.value = result.suggestedCategoryId;
+      if (catEl) {
+        catEl.value = result.suggestedCategoryId;
+        setCategoryId(catEl.value);
+      }
     }
   }
 
@@ -246,7 +255,10 @@ export function TicketForm({
         id="category_id"
         name="category_id"
         defaultValue={initialCategory ?? ''}
-        onChange={() => markFieldModified('category_id')}
+        onChange={(e) => {
+          markFieldModified('category_id');
+          setCategoryId(e.target.value);
+        }}
         className="block w-full form-select"
       >
         <option value="">None</option>
@@ -597,20 +609,33 @@ export function TicketForm({
             id="is_private"
             name="is_private"
             type="checkbox"
-            defaultChecked={initialPrivate ?? defaultPrivate}
+            checked={privateCategory ? true : privateChoice}
+            disabled={!!privateCategory}
+            onChange={(e) => setPrivateChoice(e.target.checked)}
             className="form-checkbox"
             aria-describedby="ticket-privacy-help"
           />
+          {/* A disabled box is not submitted. */}
+          {privateCategory && <input type="hidden" name="is_private" value="on" />}
           <label htmlFor="is_private" className="text-sm font-medium text-gray-700">
             Private ticket
           </label>
           <p id="ticket-privacy-help" className="col-start-2 text-sm text-gray-600">
-            <span className="hidden group-has-checked:inline">
-              Only you, your teammates, and support agents can see this ticket.
-            </span>
-            <span className="group-has-checked:hidden">
-              This ticket will appear in Public Tickets.
-            </span>
+            {privateCategory ? (
+              <span data-testid="private-category-note">
+                Tickets in the {privateCategory.name} category are always private. Only you, your
+                teammates, and support agents can see this ticket.
+              </span>
+            ) : (
+              <>
+                <span className="hidden group-has-checked:inline">
+                  Only you, your teammates, and support agents can see this ticket.
+                </span>
+                <span className="group-has-checked:hidden">
+                  This ticket will appear in Public Tickets.
+                </span>
+              </>
+            )}
           </p>
         </div>
       )}

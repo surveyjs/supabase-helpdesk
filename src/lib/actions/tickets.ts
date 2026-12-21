@@ -798,8 +798,9 @@ export async function deletePost(formData: FormData): Promise<void> {
   const isAgent = profile.role === 'agent' || profile.role === 'admin';
   const isAdmin = profile.role === 'admin';
 
-  // Regular users cannot delete any posts
-  if (!isAgent) return;
+  // Other users can delete their own replies and comments (#141); RLS also
+  // refuses one that someone else has replied to.
+  if (!isAgent && (post.author_id !== user.id || post.post_type === 'note')) return;
 
   // Agents can delete posts/comments
   // Agents can delete own notes, admins can delete any note
@@ -811,11 +812,16 @@ export async function deletePost(formData: FormData): Promise<void> {
     .eq('id', post.ticket_id)
     .single();
 
-  const { error: deleteError } = await supabase.from('posts').delete().eq('id', postId);
+  const { data: deleted, error: deleteError } = await supabase
+    .from('posts')
+    .delete()
+    .eq('id', postId)
+    .select('id');
 
   // Record the deletion in the ticket history, retaining the removed body so it
-  // is not lost (the post row itself is hard-deleted).
-  if (!deleteError) {
+  // is not lost (the post row itself is hard-deleted). RLS skips rows silently,
+  // so check that the row is actually gone.
+  if (!deleteError && (deleted?.length ?? 0) > 0) {
     await supabase.from('activity_log').insert({
       ticket_id: post.ticket_id,
       actor_id: user.id,

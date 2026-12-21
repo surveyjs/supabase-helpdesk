@@ -329,6 +329,23 @@ export default async function TicketDetailPage({
       commentsByParentPost.set(parentPostId, arr);
     }
   }
+  // Posts that someone other than the viewer replied to, at any depth. The
+  // viewer can't delete those even when they wrote them: deleting a post
+  // deletes its replies (#141; the posts_delete policy checks the same).
+  const repliedByOthers = new Set<string>();
+  for (const p of renderedPosts) {
+    const replyAuthor = Array.isArray(p.author) ? p.author[0] : p.author;
+    if (replyAuthor?.id === user.id) continue;
+    const pending = [p.parent_post_id, p.parent_comment_id];
+    while (pending.length > 0) {
+      const ancestorId = pending.pop();
+      if (!ancestorId || repliedByOthers.has(ancestorId)) continue;
+      repliedByOthers.add(ancestorId);
+      const ancestor = postById.get(ancestorId);
+      if (ancestor) pending.push(ancestor.parent_post_id, ancestor.parent_comment_id);
+    }
+  }
+
   // Stable order: by created_at ascending within a post
   for (const [k, arr] of commentsByParentPost) {
     arr.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
@@ -461,6 +478,8 @@ export default async function TicketDetailPage({
       (isAgent && post.post_type !== 'note')
       || (isAgent && post.post_type === 'note' && isCurrentUser)
       || (profile?.role === 'admin' && post.post_type === 'note')
+      // Authors delete their own reply or comment until someone else replies (#141).
+      || (isCurrentUser && !isNote && !isDraft && !repliedByOthers.has(post.id))
     );
     const canTogglePrivacy = isAgent && !isOriginal && !isNote;
     const canReplyToPost = canReply && !isDraft && !isNote && context === 'thread';

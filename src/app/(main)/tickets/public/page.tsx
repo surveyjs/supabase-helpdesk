@@ -26,7 +26,13 @@ export default async function PublicTicketsPage({
   const followedFilter = params.followed === '1' || params.followed === '0' ? params.followed : undefined;
   const hasSearchOrFilters = Boolean(search.trim() || category || followedFilter || statusFilter === 'active' || statusFilter === 'closed');
 
-  const { data: categories, error: categoryError } = await supabase.from('categories').select('id, name').order('name');
+  // Tickets in a private category are never public (#142), so the Product
+  // filter leaves those categories out.
+  const { data: categories, error: categoryError } = await supabase
+    .from('categories')
+    .select('id, name')
+    .eq('is_private', false)
+    .order('name');
 
   // Build query — public tickets only
   let query = supabase

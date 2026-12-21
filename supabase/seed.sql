@@ -320,11 +320,12 @@ BEGIN
   -- Phase 5 — Categories, Tags, and Assignments
   -- ============================================================
 
-  -- Categories (3)
-  INSERT INTO categories (id, name) VALUES
-    ('00000000-0000-0000-0000-000000000201', 'Billing'),
-    ('00000000-0000-0000-0000-000000000202', 'Technical'),
-    ('00000000-0000-0000-0000-000000000203', 'Account');
+  -- Categories (3). Billing and Account are private (#142): public tickets
+  -- 1 and 4 become private when they are put in them below.
+  INSERT INTO categories (id, name, is_private) VALUES
+    ('00000000-0000-0000-0000-000000000201', 'Billing', true),
+    ('00000000-0000-0000-0000-000000000202', 'Technical', false),
+    ('00000000-0000-0000-0000-000000000203', 'Account', true);
 
   -- Tags (5, with distinct colors)
   INSERT INTO tags (id, name, color) VALUES

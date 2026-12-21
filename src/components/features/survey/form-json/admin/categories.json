@@ -19,6 +19,12 @@
               "title": "Name",
               "cellType": "text",
               "isRequired": true
+            },
+            {
+              "name": "is_private",
+              "title": "Private",
+              "cellType": "boolean",
+              "renderAs": "checkbox"
             }
           ]
         }

@@ -13,9 +13,13 @@ test.describe('Customer ticket product filter', () => {
 
   test.beforeAll(async () => {
     const admin = createServiceRoleClient();
-    const { data: cats, error: cErr } = await admin.from('categories').select('id, name').order('name').limit(2);
+    // Own public categories: seeded Account and Billing are private (#142).
+    const { data: cats, error: cErr } = await admin
+      .from('categories')
+      .insert([{ name: `E2E Product A ${SUFFIX}` }, { name: `E2E Product B ${SUFFIX}` }])
+      .select('id, name');
     if (cErr) throw new Error(cErr.message);
-    if (!cats || cats.length < 2) throw new Error('needs two seeded categories');
+    cats.sort((a, b) => a.name.localeCompare(b.name));
     catA = cats[0];
     const { data: alice } = await admin.from('profiles').select('id').eq('email', 'alice@example.com').single();
     const { data: type } = await admin.from('ticket_types').select('id').limit(1).single();
@@ -34,6 +38,7 @@ test.describe('Customer ticket product filter', () => {
   test.afterAll(async () => {
     const admin = createServiceRoleClient();
     await admin.from('tickets').delete().in('title', [TITLE_A, TITLE_B]);
+    await admin.from('categories').delete().like('name', `E2E Product % ${SUFFIX}`);
   });
 
   test('My Tickets: choosing a product narrows the list and keeps the search', async ({ page }) => {

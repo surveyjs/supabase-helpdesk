@@ -144,12 +144,16 @@ export async function saveCategories(
   await requireAdminRole();
   const parsed = parseNamedRows(formData, { maxLen: 100, label: 'category' });
   if (parsed.error || !parsed.rows) return { error: parsed.error };
+  // Private categories (#142): the database keeps their tickets private.
+  // parseNamedRows keeps the submitted order, so rows match by index.
+  const submitted = JSON.parse(formData.get('rows') as string) as { is_private?: unknown }[];
+  const rows = parsed.rows.map((r, i) => ({ ...r, is_private: submitted[i]?.is_private === true }));
   const { diffAndSave } = await import('./admin-crud');
   try {
     const result = await diffAndSave({
       table: 'categories',
-      rows: parsed.rows,
-      columns: ['name'],
+      rows,
+      columns: ['name', 'is_private'],
       auditAction: 'update_categories_bulk',
     });
     revalidatePath('/admin/categories');

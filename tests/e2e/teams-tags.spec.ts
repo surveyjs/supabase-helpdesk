@@ -332,6 +332,40 @@ test.describe('Admin Categories Management', () => {
     await gotoAdmin(page, '/admin/categories');
     await expect(page.getByRole('cell', { name: 'E2E Test Category' })).toHaveCount(0);
   });
+
+  test('admin can mark a category Private (#142)', async ({ page }) => {
+    const name = `E2E Private Category ${Date.now()}`;
+    const svc = createServiceRoleClient();
+    try {
+      await loginAs(page, 'admin@example.com');
+      await gotoAdmin(page, '/admin/categories');
+      await expect(page.getByTestId('categories-survey-form')).toBeVisible();
+
+      await page.getByRole('button', { name: 'Add Category' }).click();
+      const nameInput = page.locator('input[aria-label*="Name"]').last();
+      await nameInput.fill(name);
+      const row = nameInput.locator('xpath=ancestor::tr[1]');
+      await row.locator('label:has(input[type=checkbox])').click();
+      await expect(row.locator('input[type=checkbox]')).toBeChecked();
+
+      const savePromise = page.waitForResponse(
+        (resp) => resp.request().method() === 'POST' && resp.status() < 400,
+        { timeout: 15000 },
+      );
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await savePromise;
+
+      await expect
+        .poll(async () => (await svc.from('categories').select('is_private').eq('name', name).maybeSingle()).data?.is_private, { timeout: 10000 })
+        .toBe(true);
+
+      await gotoAdmin(page, '/admin/categories');
+      const saved = page.locator('tr').filter({ has: page.getByRole('cell', { name }) }).first();
+      await expect(saved.locator('input[type=checkbox]')).toBeChecked();
+    } finally {
+      await svc.from('categories').delete().eq('name', name);
+    }
+  });
 });
 
 test.describe('Admin Tags Management', () => {

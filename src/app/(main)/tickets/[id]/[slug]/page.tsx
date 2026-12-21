@@ -105,7 +105,8 @@ export default async function TicketDetailPage({
       created_at, updated_at, duplicate_of_id, merged_into_id,
       creator_id, assigned_agent_id, type_id, category_id, custom_fields,
       source_article_id,
-      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id)
+      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id),
+      category:categories(is_private)
     `)
     .eq('id', id)
     .single();
@@ -114,6 +115,9 @@ export default async function TicketDetailPage({
 
   // Extract FK relations (Supabase returns arrays for embedded selects)
   const creator = Array.isArray(ticket.creator) ? ticket.creator[0] : ticket.creator;
+  const ticketCategory = Array.isArray(ticket.category) ? ticket.category[0] : ticket.category;
+  // Tickets in a private category are always private (#142).
+  const inPrivateCategory = ticketCategory?.is_private === true;
 
   // Slug redirect
   const correctSlug = generateSlug(ticket.title);
@@ -903,6 +907,7 @@ export default async function TicketDetailPage({
     isMerged: !!ticket.merged_into_id,
     isOwner,
     isBlocked,
+    inPrivateCategory,
     hasTypes: allTypes.length > 0,
     hasTags: allTags.length > 0,
     tierKey: viewerTierKey,

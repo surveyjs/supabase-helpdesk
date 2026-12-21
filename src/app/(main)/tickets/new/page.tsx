@@ -116,6 +116,7 @@ export default async function NewTicketPage({
       <div className="bg-white rounded-lg border border-gray-200 p-6">
         <TicketForm
           ticketTypes={ticketTypes ?? []}
+          showTypeField={isAgent}
           categories={categories ?? []}
           // Only fields the admin put on the New Ticket form, and agent-only
           // ones for agents (#103).

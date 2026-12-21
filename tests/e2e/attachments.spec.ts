@@ -85,7 +85,6 @@ test.describe('File Attachments', () => {
     // Wait for form to be fully interactive
     await expect(page.getByLabel('Title')).toBeVisible({ timeout: 10000 });
     await page.getByLabel('Title').fill('E2E Attachments Test Ticket');
-    await page.getByLabel('Type').selectOption({ label: 'Issue' });
     await page.locator('[data-testid="markdown-editor"]').first().locator('textarea[name="textarea"]').fill('Testing file attachments.');
     await page.getByRole('button', { name: 'Create Ticket' }).click();
 

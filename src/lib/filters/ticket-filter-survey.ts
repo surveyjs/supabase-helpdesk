@@ -95,6 +95,8 @@ export function buildTicketFilterSurveyJson(
 }
 
 const AGENT_QUICK_FILTERS = new Set(['status', 'agent', 'urgency', 'category', 'type', 'sort']);
+/** Single-choice fields that also accept several values (#148). */
+const ANY_OF_FILTERS = new Set(['urgency', 'category', 'type']);
 
 /** Reuse the dashboard template labels and database-backed choices in Filter Control. */
 export function buildAgentFilterFields(filterOptions: FilterOptions, template: SurveyJsonDefinition) {
@@ -114,7 +116,7 @@ export function buildAgentFilterFields(filterOptions: FilterOptions, template: S
       choices: Array.isArray(choices)
         ? choices.filter((choice) => choice !== '' && (!isRecord(choice) || choice.value !== ''))
         : undefined,
-      operators: name === 'urgency' ? ['anyof', 'equal'] : [multi ? 'anyof' : name === 'email' ? 'contains' : 'equal'],
+      operators: ANY_OF_FILTERS.has(String(name)) ? ['anyof', 'equal'] : [multi ? 'anyof' : name === 'email' ? 'contains' : 'equal'],
     });
   });
   return fields;

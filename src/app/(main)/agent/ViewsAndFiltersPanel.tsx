@@ -11,9 +11,11 @@ import {
   isAllStatusSelected,
   dataToUrlParams,
   ticketUrgencyValues,
+  filterIdValues,
   type TicketFilterData,
   type TicketFilterDefinition,
 } from '@/lib/filters/ticket-filter';
+import { rawFilterExpressionValues } from '@/lib/filters/filter-expression';
 import {
   buildAgentFilterFields,
   getTemplateDefaultSort,
@@ -81,6 +83,7 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
   const syncingModel = useRef(false);
   const [filtersPending, startFilterTransition] = useTransition();
   const [presetStorageError, setPresetStorageError] = useState(false);
+  const [expressionError, setExpressionError] = useState(false);
 
   // AI mode state — respect the feature flag even for pre-existing AI saved views.
   const startsInAiMode = aiFilterEnabled && activeDefinition.type === 'ai';
@@ -135,10 +138,24 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
     startFilterTransition(() => router.replace(href, { scroll: false }));
   }
 
-  const onFilterChanged = useEffectEvent(() => {
-    if (syncingModel.current) return;
+  /**
+   * The filter's value per field. SurveyJS reports no field conditions for an
+   * expression with "or", so such an expression is read here instead (#148).
+   * Null when the dashboard cannot apply the expression.
+   */
+  function currentFieldValues(): Record<string, unknown> | null {
+    if (filter.isRawExpression) return rawFilterExpressionValues(filter.filterExpression, filter.fields);
     const values: Record<string, unknown> = {};
     for (const { name } of filter.fields) values[name] = filter.getFieldCondition(name)?.value;
+    return values;
+  }
+
+  const onFilterChanged = useEffectEvent(() => {
+    if (syncingModel.current) return;
+    const values = currentFieldValues();
+    // Keep the current results rather than silently dropping the whole filter.
+    setExpressionError(values === null);
+    if (values === null) return;
     // Choosing an explicit preset wins over the previous custom range. Editing
     // either boundary without changing the preset starts a custom range.
     if (values.created === initialData.created && (
@@ -154,15 +171,28 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
   useEffect(() => {
     if (filtersPending) return;
     const data = JSON.parse(serverDataKey) as Record<string, unknown>;
+    // Keep an expression with "or" as the user wrote it while it still
+    // matches the results; setting field conditions would replace it.
+    if (filter.isRawExpression) {
+      const raw = rawFilterExpressionValues(filter.filterExpression, filter.fields);
+      if (raw === null) return;
+      const normalize = (values: Record<string, unknown>) =>
+        JSON.stringify(normalizeFilterData({ ...values, q: undefined, sort: undefined }));
+      if (normalize(raw) === normalize(data)) return;
+    }
     syncingModel.current = true;
     try {
       for (const { name, operators } of filter.fields) {
         const value = data[name];
         const currentValue = filter.getFieldCondition(name)?.value;
-        if (name === 'urgency') {
-          const levels = ticketUrgencyValues(value);
-          if (levels.join(',') === ticketUrgencyValues(currentValue).join(',')) continue;
-          if (levels.length > 0) filter.setFieldCondition(name, 'anyof', levels);
+        // Fields that take several values (#148) are stored comma-separated.
+        const listValues = name === 'urgency'
+          ? ticketUrgencyValues
+          : name === 'type' || name === 'category' ? filterIdValues : null;
+        if (listValues) {
+          const values = listValues(value);
+          if (values.join(',') === listValues(currentValue).join(',')) continue;
+          if (values.length > 0) filter.setFieldCondition(name, 'anyof', values);
           else filter.clearFieldCondition(name);
           continue;
         }
@@ -364,6 +394,12 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
         className={filterMode === 'ai' ? 'hidden' : 'ticket-filter-control'}
         data-testid="filter-survey"
       >
+        {expressionError && (
+          <p role="alert" className="mb-2 text-sm text-red-600">
+            This filter can&apos;t be applied. Conditions joined with &ldquo;or&rdquo; must all be about
+            one field, for example: Type is Issue or Type is Question.
+          </p>
+        )}
         {presetStorageError && (
           <p role="alert" className="mb-2 text-sm text-red-600">
             Could not save filter presets in this browser.

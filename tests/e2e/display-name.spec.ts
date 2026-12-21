@@ -71,7 +71,7 @@ test.describe('Display name prompt', () => {
       await banner(page).getByRole('button', { name: 'Not now' }).click();
       await expect(banner(page)).toHaveCount(0);
       await page.reload();
-      await expect(page.getByRole('heading', { name: /tickets/i }).first()).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /^Welcome, / })).toBeVisible();
       await expect(banner(page)).toHaveCount(0);
     } finally {
       await removeUser(user.id);
@@ -83,7 +83,7 @@ test.describe('Display name prompt', () => {
     try {
       await loginViaForm(page, user.email, 'Password123', { showDisplayNamePrompt: true });
       await page.goto('/tickets');
-      await expect(page.getByRole('heading', { name: /tickets/i }).first()).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Welcome, Real Person' })).toBeVisible();
       await expect(banner(page)).toHaveCount(0);
     } finally {
       await removeUser(user.id);

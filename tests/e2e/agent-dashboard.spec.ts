@@ -6,7 +6,7 @@ import {
   waitForSidebarSurveyAutosave,
 } from '../helpers/surveyjs';
 import { loginViaForm } from '../helpers/auth';
-import { expectAgentFilters, openViewsFilters } from '../helpers/agent-dashboard';
+import { expectAgentFilters, openAllFilters, waitForFilterControl } from '../helpers/agent-dashboard';
 
 /**
  * Helper: log in via the login form (delegates to the shared, retry-hardened
@@ -178,9 +178,6 @@ test.describe('Agent Dashboard', () => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
 
-    // Expand the consolidated Views & Filters panel
-    await openViewsFilters(page);
-
     // Search for a ticket from seed data
     await page.getByLabel('Search tickets', { exact: true }).fill('Password reset');
     await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -213,11 +210,10 @@ test.describe('Agent Dashboard', () => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
 
-    // Expand the consolidated Views & Filters panel
-    await openViewsFilters(page);
-
-    await page.getByLabel('Submitter Email').fill('alice@example.com');
-    await page.getByLabel('Submitter Email').blur();
+    // Submitter Email is not a chip: it is set in the All Filters dialog.
+    const modal = await openAllFilters(page);
+    await modal.getByRole('textbox', { name: 'Submitter Email', exact: true }).fill('alice@example.com');
+    await modal.getByRole('button', { name: 'Show results', exact: true }).click();
     await expectAgentFilters(page, /email=alice/);
     const resultText = await page.getByTestId('result-count').textContent();
     expect(resultText).toMatch(/\d+ tickets? found/);
@@ -313,7 +309,7 @@ test.describe('Agent Dashboard', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent?status=open,closed');
-    await openViewsFilters(page);
+    const filters = await waitForFilterControl(page);
 
     const table = page.getByTestId('agent-ticket-table');
     const ticketCheckbox = (status: string) => table.getByRole('row')
@@ -325,18 +321,23 @@ test.describe('Agent Dashboard', () => {
     const openTicket = table.getByTestId((await ticketCheckbox('Open').getAttribute('data-testid'))!);
     const closedTicket = table.getByTestId((await ticketCheckbox('Closed').getAttribute('data-testid'))!);
     const toolbar = page.getByTestId('bulk-action-toolbar');
-    const openFilter = page.getByRole('checkbox', { name: 'Open', exact: true });
+    // Toggle Open in the Status chip's popup and apply it.
+    const toggleOpenStatus = async () => {
+      await filters.getByRole('button', { name: /^Status: / }).click();
+      await filters.getByRole('listbox', { name: 'Status' }).getByRole('option', { name: 'Open', exact: true }).click();
+      await filters.getByRole('button', { name: 'Apply', exact: true }).click();
+    };
 
     await openTicket.check();
     await closedTicket.check();
     await expect(toolbar).toContainText('2 tickets selected');
 
-    await openFilter.uncheck();
+    await toggleOpenStatus();
     await expect(openTicket).toBeHidden();
     await expect(toolbar).toContainText('1 ticket selected');
     await expect(closedTicket).toBeChecked();
 
-    await openFilter.check();
+    await toggleOpenStatus();
     await expect(openTicket).toBeVisible();
     await expect(openTicket).not.toBeChecked();
     await expect(closedTicket).toBeChecked();
@@ -397,8 +398,9 @@ test.describe('Agent Dashboard pagination', () => {
     await createServiceRoleClient().from('tickets').delete().like('title', `${prefix} %`);
   });
 
+  // Column 2 is the ticket ID; the Subject link is in column 3.
   const rowTitles = (page: Page) =>
-    page.getByTestId('agent-ticket-table').locator('tbody tr td:nth-child(2) a').allTextContents();
+    page.getByTestId('agent-ticket-table').locator('tbody tr td:nth-child(3) a').allTextContents();
 
   test('Next and Last change the rows; the range text follows', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
@@ -479,36 +481,36 @@ test.describe('Agent Dashboard pagination', () => {
   });
 });
 
-test.describe('Agent Dashboard filters panel', () => {
+test.describe('Agent Dashboard filter control', () => {
   test.describe('below xl', () => {
     test.use({ viewport: { width: 820, height: 1000 } });
 
-    test('filters are visible below xl and apply automatically', async ({ page }) => {
+    test('a filter chip applies the values chosen in its popup', async ({ page }) => {
       await loginAs(page, 'agent.smith@example.com');
       await page.goto('/agent?status=closed');
-      await openViewsFilters(page);
-      const status = page.getByRole('group', { name: 'Status', exact: true });
-      await status.getByRole('checkbox', { name: 'Open', exact: true }).check();
-      await expectAgentFilters(page, /status=closed%2Copen/);
+      const filters = await waitForFilterControl(page);
+      await filters.getByRole('button', { name: 'Status: Closed', exact: true }).click();
+      await filters.getByRole('listbox', { name: 'Status' }).getByRole('option', { name: 'Open', exact: true }).click();
+      await filters.getByRole('button', { name: 'Apply', exact: true }).click();
+      await expectAgentFilters(page, /status=open%2Cclosed/);
     });
   });
 
   test.describe('at xl', () => {
     test.use({ viewport: { width: 1440, height: 900 } });
 
-    test('panel is open on load', async ({ page }) => {
+    test('filter chips are shown on load', async ({ page }) => {
       await loginAs(page, 'agent.smith@example.com');
       await page.goto('/agent');
-      await expect(page.getByTestId('views-and-filters-panel')).toBeVisible({ timeout: 10000 });
-      await expect(page.getByRole('heading', { name: 'Filters', exact: true })).toBeVisible();
+      const filters = await waitForFilterControl(page);
+      await expect(filters.getByRole('button', { name: 'Status', exact: true })).toBeVisible();
     });
 
     test('server-rendered shell keeps the list where it ends up (no layout shift on mount)', async ({ page, browser }) => {
       await loginAs(page, 'agent.smith@example.com');
       await page.goto('/agent');
-      await expect(page.getByTestId('views-and-filters-panel')).toBeVisible({ timeout: 10000 });
-      // Let the SurveyJS form finish rendering before measuring.
-      await expect(page.getByRole('group', { name: 'Status', exact: true })).toBeVisible({ timeout: 10000 });
+      // Let the SurveyJS Filter control finish rendering before measuring.
+      await waitForFilterControl(page);
       const list = page.getByTestId('agent-ticket-table');
       await expect(list).toBeVisible();
       const mounted = (await list.boundingBox())!;
@@ -525,13 +527,11 @@ test.describe('Agent Dashboard filters panel', () => {
         const ssrList = ssrPage.getByTestId('agent-ticket-table');
         await expect(ssrList).toBeVisible();
         const ssr = (await ssrList.boundingBox())!;
-        // The panel is a side column: the list must not move when the form mounts.
+        // The list must not move when the filter control mounts above it.
         expect(Math.abs(ssr.x - mounted.x)).toBeLessThanOrEqual(2);
         expect(Math.abs(ssr.y - mounted.y)).toBeLessThanOrEqual(2);
-        // The SSR shell shows a non-trivial placeholder instead of an empty box.
-        const skeleton = ssrPage.getByTestId('views-filters-skeleton');
-        await expect(skeleton).toBeVisible();
-        expect((await skeleton.boundingBox())!.height).toBeGreaterThan(200);
+        // The SSR shell shows a placeholder where the filter control will be.
+        await expect(ssrPage.getByTestId('views-filters-skeleton')).toBeVisible();
       } finally {
         await ssrContext.close();
       }
@@ -713,44 +713,49 @@ test.describe('Agent Ticket Detail Controls', () => {
   });
 
   test('agent can toggle privacy from detail page', async ({ page }) => {
-    await loginAs(page, 'agent.smith@example.com');
-    await page.goto(ticketUrl);
-
-    const sidebar = page.getByTestId('ticket-sidebar');
-    const survey = sidebar.getByTestId('ticket-sidebar-survey');
-    await expect(survey).toBeVisible({ timeout: 10000 });
-
-    const ticketId = ticketUrl.split('/')[2];
+    // Its own ticket without a category: the shared seed ticket is in Account,
+    // a private category, where Private is read-only (#142).
     const admin = createServiceRoleClient();
-    const { data: before } = await admin
+    const mark = `E2E privacy toggle ${Date.now()}`;
+    const { data: alice } = await admin.from('profiles').select('id').eq('email', 'alice@example.com').single();
+    const { data: type } = await admin.from('ticket_types').select('id').eq('name', 'Issue').single();
+    const { data: ticket, error } = await admin
       .from('tickets')
-      .select('is_private')
-      .eq('id', ticketId)
+      .insert({
+        title: mark,
+        slug: mark.toLowerCase().replaceAll(' ', '-'),
+        creator_id: alice!.id,
+        type_id: type!.id,
+        is_private: false,
+        // Older than 24 h so it does not count against alice's ticket rate limit.
+        created_at: new Date(Date.now() - 25 * 3600_000).toISOString(),
+      })
+      .select('id, slug')
       .single();
-    const initial = before?.is_private ?? false;
-
-    await toggleSurveyCheckbox(survey, 'is_private');
-    await waitForSidebarSurveyAutosave(page);
-    await expect.poll(async () => {
-      const { data } = await admin
-        .from('tickets')
-        .select('is_private')
-        .eq('id', ticketId)
-        .single();
+    if (error) throw new Error(error.message);
+    const isPrivate = async () => {
+      const { data } = await admin.from('tickets').select('is_private').eq('id', ticket.id).single();
       return data?.is_private;
-    }, { timeout: 15000 }).toBe(!initial);
+    };
 
-    // Toggle back to original state
-    await toggleSurveyCheckbox(survey, 'is_private');
-    await waitForSidebarSurveyAutosave(page);
-    await expect.poll(async () => {
-      const { data } = await admin
-        .from('tickets')
-        .select('is_private')
-        .eq('id', ticketId)
-        .single();
-      return data?.is_private;
-    }, { timeout: 15000 }).toBe(initial);
+    try {
+      await loginAs(page, 'agent.smith@example.com');
+      await page.goto(`/tickets/${ticket.id}/${ticket.slug}`);
+
+      const sidebar = page.getByTestId('ticket-sidebar');
+      const survey = sidebar.getByTestId('ticket-sidebar-survey');
+      await expect(survey).toBeVisible({ timeout: 10000 });
+
+      await toggleSurveyCheckbox(survey, 'is_private');
+      await waitForSidebarSurveyAutosave(page);
+      await expect.poll(isPrivate, { timeout: 15000 }).toBe(true);
+
+      await toggleSurveyCheckbox(survey, 'is_private');
+      await waitForSidebarSurveyAutosave(page);
+      await expect.poll(isPrivate, { timeout: 15000 }).toBe(false);
+    } finally {
+      await admin.from('tickets').delete().eq('id', ticket.id);
+    }
   });
 
   test('agent can assign an agent from the sidebar survey', async ({ page }) => {
@@ -879,222 +884,14 @@ test.describe('Agent Ticket Detail Controls', () => {
   });
 });
 
-/**
- * A throwaway agent per parallel worker slot for "Consolidated Views & Filters
- * Panel". Its tests create, apply and delete saved views, and applying a view
- * stores it as the agent's active view. As agent.smith, that stored view
- * leaked into parallel describes opening /agent as agent.smith: the page
- * loaded the view, and their Apply updated it and went to ?view=<id>.
- */
-function viewsAgent(): { id: string; email: string } {
-  const slot = String(test.info().parallelIndex).padStart(2, '0');
-  return { id: `00000000-0000-0000-0000-0009120000${slot}`, email: `views-panel-e2e-${slot}@test.local` };
-}
-
-async function nameNewViewForTest(page: Page, name: string) {
-  const toolbar = page.getByTestId('quick-views-bar');
-  await expect(page.getByRole('textbox', { name: 'New saved view name' })).toHaveCount(0);
-  await toolbar.getByRole('button', { name: /^Actions for New view(?: \(\d+\))?$/ }).click();
-  await toolbar.getByRole('button', { name: 'Rename view', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Rename view', exact: true });
-  await expect(dialog.getByRole('textbox', { name: 'View name' })).toHaveValue(/^New view(?: \(\d+\))?$/);
-  await dialog.getByRole('textbox', { name: 'View name' }).fill(name);
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(toolbar.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
-}
-
-async function deleteViewsAgent(): Promise<void> {
-  const { id } = viewsAgent();
-  const svc = createServiceRoleClient();
-  const { error: viewsErr } = await svc.from('saved_views').delete().eq('agent_id', id);
-  if (viewsErr) throw new Error(`delete saved views: ${viewsErr.message}`);
-  // profiles → auth.users has no cascade: drop the profile first.
-  const { error: profileErr } = await svc.from('profiles').delete().eq('id', id);
-  if (profileErr) throw new Error(`delete profile: ${profileErr.message}`);
-  const { error } = await svc.auth.admin.deleteUser(id);
-  if (error && error.status !== 404) throw new Error(`deleteUser: ${error.message}`);
-}
-
-async function createViewsAgent(): Promise<void> {
-  const { id, email } = viewsAgent();
-  // Start clean even if a previous run died before afterAll.
-  await deleteViewsAgent();
-  const svc = createServiceRoleClient();
-  const { error } = await svc.auth.admin.createUser({
-    id,
-    email,
-    password: 'Password123',
-    email_confirm: true,
-    user_metadata: { display_name: 'Views Panel E2E' },
-  });
-  if (error) throw new Error(`createUser(${email}): ${error.message}`);
-  const { error: roleErr } = await svc.from('profiles').update({ role: 'agent' }).eq('id', id);
-  if (roleErr) throw new Error(`set agent role: ${roleErr.message}`);
-}
-
-test.describe('Consolidated Views & Filters Panel', () => {
-  // Views these tests create through the UI; remove them even when a test fails midway,
-  // so a leaked row can't push later layout assertions around.
-  test.afterEach(async () => {
-    const { error } = await createServiceRoleClient().from('saved_views').delete().eq('agent_id', viewsAgent().id);
-    if (error) throw new Error(`delete saved views: ${error.message}`);
-  });
-
-  test.describe.configure({ mode: 'serial' });
-
-  test.beforeAll(async () => {
-    await createViewsAgent();
-  });
-
-  test.afterAll(async () => {
-    await deleteViewsAgent();
-  });
-
-  test.beforeEach(async () => {
-    const { error } = await createServiceRoleClient()
-      .from('profiles')
-      .update({ active_view_id: null })
-      .eq('id', viewsAgent().id);
-    if (error) throw new Error(`reset active view: ${error.message}`);
-  });
-
-  test('filters are visible by default below xl', async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 800 });
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-    await expect(page.getByRole('heading', { name: 'Filters', exact: true })).toBeVisible();
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
-  });
-
-  test('filter panel header only shows its title and hide control', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-
-    const panel = page.getByTestId('views-filters-section');
-    await expect(panel.getByRole('heading', { name: 'Filters', exact: true })).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Hide filters panel' })).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Default', exact: true })).toHaveCount(0);
-  });
-
-  test('panel summary shows current view name when view is applied', async ({ page }) => {
-    const token = `view-${Date.now()}`;
-    const viewName = `My Test ${token}`;
-    await loginAs(page, viewsAgent().email);
-    await page.goto(`/agent?status=closed&q=${encodeURIComponent(token)}`);
-
-    // First, expand panel
-    await openViewsFilters(page);
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
-
-    // Use the new "Add new view" inline editor
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    // Trigger should now show the view name
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Remove the test view
-    await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-    await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await page.waitForTimeout(1000);
-  });
-
-  test('filters can be hidden and restored below xl using the toolbar button', async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 800 });
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByTestId('views-filters-section')).toHaveCount(0);
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
-  });
-
-  test('clicking the filter heading keeps the panel open at xl', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-    const field = page.getByLabel('Submitter Email');
-    await expect(field).toBeVisible();
-    await page.getByRole('heading', { name: 'Filters', exact: true }).click();
-    await expect(field).toBeVisible();
-  });
-
-  test('filters panel is left of the list at 1440px', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-    await openViewsFilters(page);
-
-    const panel = page.getByTestId('views-filters-section');
-    const list = page.getByTestId('agent-ticket-table');
-    await expect(list).toBeVisible({ timeout: 10000 });
-    const panelBox = (await panel.boundingBox())!;
-    const listBox = (await list.boundingBox())!;
-
-    expect(panelBox.x).toBeLessThan(listBox.x);
-    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(listBox.x);
-    expect(panelBox.y).toBeCloseTo(listBox.y, 0);
-    const viewsBox = (await page.getByTestId('quick-views-bar').boundingBox())!;
-    const searchBox = (await page.getByLabel('Search tickets', { exact: true }).boundingBox())!;
-    expect(searchBox.y + searchBox.height).toBeLessThan(viewsBox.y);
-    expect(viewsBox.y + viewsBox.height).toBeLessThan(panelBox.y);
-    // The page is wider than the (main) 5xl container at xl.
-    expect(listBox.x + listBox.width - panelBox.x).toBeGreaterThan(1100);
-
-    // SurveyJS dropdown popups still open right under their input inside the
-    // wide (translated) container.
-    const sortQuestion = page.locator('.sd-question[data-name="sort"]');
-    // Sort By shows its real default instead of the "Select..." placeholder.
-    await expect(sortQuestion.locator('.sd-dropdown__input, .sd-dropdown__value').first()).toHaveText(
-      'Last Modified',
-    );
-    const sort = sortQuestion.locator('.sd-dropdown').first();
-    await sort.click();
-    const option = page
-      .locator('.sv-popup__container')
-      .filter({ visible: true })
-      .locator('.sv-list__item, .sd-selectlist__item')
-      .filter({ hasText: 'Created Date' })
-      .first();
-    await expect(option).toBeVisible();
-    const sortBox = (await sort.boundingBox())!;
-    const optionBox = (await option.boundingBox())!;
-    expect(Math.abs(optionBox.x - sortBox.x)).toBeLessThan(40);
-    // The list opens right below the input, or right above it when it does not
-    // fit below (Sort By has seven choices since #7): either way it touches it.
-    const popupBox = (await page.locator('.sv-popup__container').filter({ visible: true }).first().boundingBox())!;
-    const gapBelow = popupBox.y - (sortBox.y + sortBox.height);
-    const gapAbove = sortBox.y - (popupBox.y + popupBox.height);
-    expect(Math.min(Math.abs(gapBelow), Math.abs(gapAbove))).toBeLessThan(40);
-    await page.keyboard.press('Escape');
-  });
-
-  test('Clear All is at the top of the sticky panel at 1440x900', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-    await openViewsFilters(page);
-    const panel = page.getByTestId('views-filters-section');
-    const clear = panel.getByRole('button', { name: 'Clear All' });
-    const firstField = panel.getByLabel('Submitter Email');
-    await expect(clear).toBeInViewport();
-    await expect(firstField).toBeVisible();
-    expect((await clear.boundingBox())!.y).toBeLessThan((await firstField.boundingBox())!.y);
-    expect((await panel.boundingBox())!.height).toBeLessThanOrEqual(900);
-    await expect(panel.getByRole('button', { name: 'Apply Filters' })).toHaveCount(0);
-  });
-
+test.describe('Agent Dashboard layout', () => {
   test('dashboard has no horizontal overflow at 820px and 390px', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
+    await loginAs(page, 'agent.smith@example.com');
     for (const width of [820, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/agent');
       await expect(page.getByTestId('result-count')).toBeVisible({ timeout: 10000 });
-      await expect(page.getByTestId('filter-survey').getByRole('button', { name: 'All Filters', exact: true })).toBeVisible();
+      await waitForFilterControl(page);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -1103,7 +900,7 @@ test.describe('Consolidated Views & Filters Panel', () => {
   });
 
   test('cards below lg, table from lg; labelled badges, no lock emoji', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
+    await loginAs(page, 'agent.smith@example.com');
 
     await page.setViewportSize({ width: 820, height: 900 });
     await page.goto('/agent');
@@ -1124,205 +921,16 @@ test.describe('Consolidated Views & Filters Panel', () => {
     await expect(page.getByText('🔒')).toHaveCount(0);
   });
 
-  test('saved views list shows Default as non-removable option', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
+  test('browser back/forward preserves filter state', async ({ page }) => {
+    await loginAs(page, 'agent.smith@example.com');
 
-    // Expand panel
-    await openViewsFilters(page);
-
-    // Views appear in the toolbar when the filters are hidden.
-    await expect(page.getByTestId('views-and-filters-panel').getByRole('button', { name: 'Default', exact: true })).toHaveCount(0);
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toBeVisible();
-  });
-
-  test('create and apply saved view', async ({ page }) => {
-    const token = `closed-only-${Date.now()}`;
-    const viewName = `Closed Only ${token}`;
-    await loginAs(page, viewsAgent().email);
-    await page.goto(`/agent?status=closed&q=${encodeURIComponent(token)}`);
-
-    // Expand panel
-    await openViewsFilters(page);
-
-    // Create saved view via the inline "Add new view" affordance
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    // Trigger should reflect the newly-active view
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Cleanup
-    {
-      await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-      await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-      await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-      await page.waitForTimeout(1000);
-    }
-  });
-
-  test('saved view changes remain temporary until explicitly saved', async ({ page }) => {
-    const agent = viewsAgent();
-    const admin = createServiceRoleClient();
-    const name = 'Temporary filters ' + Date.now();
-    const copyName = name + ' copy';
-    const { data: view, error } = await admin.from('saved_views').insert({
-      agent_id: agent.id,
-      name,
-      filters: { type: 'json', data: { status: ['closed'] } },
-    }).select('id').single();
-    if (error || !view) throw new Error(error?.message ?? 'Could not create test view');
-
-    try {
-      await loginAs(page, agent.email);
-      const viewUrl = '/agent?view=' + view.id;
-      await page.goto(viewUrl);
-      await openViewsFilters(page);
-      const statuses = page.getByRole('group', { name: 'Status', exact: true });
-      const open = statuses.getByRole('checkbox', { name: 'Open', exact: true });
-      const closed = statuses.getByRole('checkbox', { name: 'Closed', exact: true });
-      const changes = page.getByRole('region', { name: 'Unsaved view changes' });
-
-      await expect(closed).toBeChecked();
-      await open.check();
-      await expect(changes).toBeVisible();
-      await expect.poll(async () => new URL(page.url()).searchParams.get('status')).toBe('closed,open');
-      const readView = async (id: string) => {
-        const { data, error: readError } = await admin.from('saved_views').select('filters').eq('id', id).single();
-        if (readError) throw readError;
-        return data.filters.data.status;
-      };
-      expect(await readView(view.id)).toEqual(['closed']);
-
-      await changes.getByRole('button', { name: 'Discard changes', exact: true }).click();
-      await expect(page).toHaveURL(viewUrl);
-      await expect(open).not.toBeChecked();
-
-      await open.check();
-      await changes.getByRole('button', { name: 'Save as new view', exact: true }).click();
-      await expect(changes).toHaveCount(0);
-      await nameNewViewForTest(page, copyName);
-      const copyId = new URL(page.url()).searchParams.get('view');
-      expect(copyId).toBeTruthy();
-      expect(copyId).not.toBe(view.id);
-      expect(await readView(copyId!)).toEqual(['closed', 'open']);
-      expect(await readView(view.id)).toEqual(['closed']);
-
-      await page.goto(viewUrl);
-      await openViewsFilters(page);
-      await open.check();
-      await changes.getByRole('button', { name: 'Save view', exact: true }).click();
-      await expect(page).toHaveURL(viewUrl);
-      await expect(changes).toHaveCount(0);
-      expect(await readView(view.id)).toEqual(['closed', 'open']);
-    } finally {
-      await admin.from('saved_views').delete().eq('agent_id', agent.id).in('name', [name, copyName]);
-    }
-  });
-
-  test('rename and delete the active saved view', async ({ page }) => {
-    const token = Date.now();
-    const viewName = `To Delete ${token}`;
-
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent?status=open');
-
-    // Expand panel
-    await openViewsFilters(page);
-
-    // Create a view with a unique name via the new inline flow
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    const renamedView = 'Renamed ' + token;
-    await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-    await page.getByRole('button', { name: 'Rename view', exact: true }).click();
-    const renameDialog = page.getByRole('dialog', { name: 'Rename view', exact: true });
-    const nameField = renameDialog.getByRole('textbox', { name: 'View name', exact: true });
-    await expect(nameField).toHaveValue(viewName);
-    await nameField.fill(renamedView);
-    await renameDialog.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(renameDialog).toBeHidden();
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: renamedView, exact: true })).toHaveAttribute('aria-pressed', 'true');
-
-    // Delete the active view from the toolbar
-    {
-      await page.getByRole('button', { name: 'Actions for ' + renamedView, exact: true }).click();
-      await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-      await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-      await page.waitForTimeout(1000);
-    }
-
-    // View should be gone
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: renamedView, exact: true })).not.toBeVisible();
-  });
-
-  test('cannot delete Default view (no delete button for Default)', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent');
-
-    // Expand panel
-    await openViewsFilters(page);
-
-    await expect(page.getByTestId('views-and-filters-panel').getByRole('button', { name: 'Default', exact: true })).toHaveCount(0);
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toBeVisible();
-
-    // There must be no delete button labelled for the Default view
-    await expect(page.getByRole('button', { name: 'Actions for Default', exact: true })).toHaveCount(0);
-  });
-
-  test('applying custom filters updates URL and collapsed summary', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-    await page.goto('/agent?status=closed');
-
-    // URL should have the filter
-    await expect(page).toHaveURL(/status=closed/);
-
-    // Trigger should still show Default (custom filters, not saved view)
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  test('clearing filters reverts to Default in collapsed summary', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-    // Start with a filtered URL
-    await page.goto('/agent?status=closed');
-
-    // Expand panel
-    await openViewsFilters(page);
-
-    await page.getByRole('button', { name: 'Clear All' }).click();
-
-    // Trigger should show Default
-    await page.getByTestId('show-filters-btn').click();
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true');
-
-    // URL should be clean
-    await expectAgentFilters(page, /\/agent$/);
-  });
-
-  test('browser back/forward preserves view and filter state', async ({ page }) => {
-    await loginAs(page, viewsAgent().email);
-
-    // Start at /agent
     await page.goto('/agent');
     await page.waitForLoadState('networkidle');
 
-    // Apply a filter via URL (SurveyJS dropdown is not a native select)
+    // Apply a filter via URL.
     await page.goto('/agent?status=closed');
     await page.waitForURL(/status=closed/, { timeout: 10000 });
     await page.waitForLoadState('networkidle');
-
-    // Verify filter applied
-    await expect(page).toHaveURL(/status=closed/);
 
     // Navigate to a ticket and back (only when tickets are present)
     const tickets = page.locator('table tbody tr');
@@ -1332,333 +940,49 @@ test.describe('Consolidated Views & Filters Panel', () => {
       await page.waitForURL(/\/tickets\//, { timeout: 10000 });
       await page.waitForLoadState('networkidle');
 
-      // Go back
       await page.goBack();
       await page.waitForURL(/status=closed/, { timeout: 10000 });
-      await page.waitForLoadState('networkidle');
-
-      // Should still have status=closed in URL
-      await expect(page).toHaveURL(/status=closed/);
+      await expect(page.getByTestId('filter-survey').getByRole('button', { name: 'Status: Closed', exact: true })).toBeVisible({ timeout: 10000 });
     }
-  });
-
-  test('create, apply, delete saved views', async ({ page }) => {
-    const token = Date.now();
-    const viewName = `E2E View ${token}`;
-
-    await loginAs(page, viewsAgent().email);
-    // Start with non-empty filters so the saved view stores a non-empty filter set
-    await page.goto('/agent?status=closed');
-
-    // Expand the consolidated panel
-    await openViewsFilters(page);
-
-    // Create a saved view via the inline editor
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    // Trigger should show the view name (newly active)
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Delete the view from the toolbar
-    {
-      await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-      await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-      await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-      await page.waitForTimeout(1000);
-    }
-
-    // View should be gone
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).not.toBeVisible();
   });
 });
 
-test.describe('Saved views toolbar', () => {
-  test.describe.configure({ mode: 'serial' });
-
-  // Use a dedicated agent to avoid sharing active_view_id with the Consolidated Views block.
-  const VSD_EMAIL = 'agent.jones@example.com';
-  const VSD_AGENT_ID = '00000000-0000-0000-0000-000000000013';
-  const VSD_FILTERS = { type: 'json', data: { status: 'closed' }, sql: "status = 'closed'" };
+// Saved views have no UI since the filter redesign (Filter Presets replaced
+// them), but links to an existing view (/agent?view=<id>) still load it.
+test.describe('Saved view links', () => {
+  const AGENT_EMAIL = 'agent.jones@example.com';
+  const AGENT_ID = '00000000-0000-0000-0000-000000000013';
+  let viewId: string;
 
   test.beforeAll(async () => {
-    // Clean up any stale state from previous runs for this block's dedicated agent.
     const admin = createServiceRoleClient();
-    await admin.from('saved_views').delete().eq('agent_id', VSD_AGENT_ID).like('name', 'Switcher %');
-    await admin.from('profiles').update({ active_view_id: null }).eq('id', VSD_AGENT_ID);
+    await admin.from('saved_views').delete().eq('agent_id', AGENT_ID).like('name', 'E2E view link %');
+    const { data, error } = await admin.from('saved_views').insert({
+      agent_id: AGENT_ID,
+      name: `E2E view link ${Date.now()}`,
+      filters: { type: 'json', data: { status: ['closed'] } },
+    }).select('id').single();
+    if (error || !data) throw new Error(error?.message ?? 'Could not create test view');
+    viewId = data.id;
   });
 
   test.afterAll(async () => {
-    const admin = createServiceRoleClient();
-    await admin.from('saved_views').delete().eq('agent_id', VSD_AGENT_ID).like('name', 'Switcher %');
-    await admin.from('profiles').update({ active_view_id: null }).eq('id', VSD_AGENT_ID);
+    await createServiceRoleClient().from('saved_views').delete().eq('id', viewId);
   });
 
-  test('toolbar lists Default and saved views', async ({ page }) => {
-    const viewName = `Switcher List ${Date.now()}`;
-    const admin = createServiceRoleClient();
+  test('a saved view link applies the view and keeps it while filters change', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAs(page, AGENT_EMAIL);
+    await page.goto(`/agent?view=${viewId}`);
+    const filters = await waitForFilterControl(page);
+    await expect(filters.getByRole('button', { name: 'Status: Closed', exact: true })).toBeVisible();
 
-    // Seed view directly — avoids the flaky UI creation + server-action path.
-    const { data: view } = await admin.from('saved_views').insert({
-      agent_id: VSD_AGENT_ID,
-      name: viewName,
-      filters: VSD_FILTERS,
-    }).select('id').single();
-    if (!view) throw new Error('Failed to seed view');
-
-    await loginAs(page, VSD_EMAIL);
-    // Hard reload ensures the server renders fresh data that includes the seeded view.
-    await page.goto('/agent');
-    await page.reload();
-
-    await page.getByTestId('show-filters-btn').click();
-    const toolbar = page.getByTestId('quick-views-bar');
-    await expect(toolbar).toBeVisible();
-
-    // Both Default and the seeded view should be listed
-    await expect(toolbar.getByText('Default')).toBeVisible();
-    await expect(toolbar.getByText(viewName)).toBeVisible();
-
-    // Cleanup
-    await admin.from('saved_views').delete().eq('id', view.id);
-  });
-
-  test('active view is highlighted in the toolbar', async ({ page }) => {
-    const viewName = `Switcher Highlight ${Date.now()}`;
-    const admin = createServiceRoleClient();
-
-    // Seed view. Navigate via ?view= URL param so the server treats it as the active view.
-    const { data: view } = await admin.from('saved_views').insert({
-      agent_id: VSD_AGENT_ID,
-      name: viewName,
-      filters: VSD_FILTERS,
-    }).select('id').single();
-    if (!view) throw new Error('Failed to seed view');
-
-    await loginAs(page, VSD_EMAIL);
-    await page.goto(`/agent?view=${view.id}`);
-
-    await page.getByTestId('show-filters-btn').click();
-    const toolbar = page.getByTestId('quick-views-bar');
-    await expect(toolbar).toBeVisible();
-
-    const activeOption = toolbar.getByRole('button', { name: viewName, exact: true });
-    await expect(activeOption).toBeVisible();
-    await expect(activeOption).toHaveAttribute('aria-pressed', 'true');
-
-    // Cleanup
-    await admin.from('saved_views').delete().eq('id', view.id);
-  });
-
-  test('selecting a view from the toolbar switches view without opening the panel', async ({ page }) => {
-    const viewName = `Switcher Switch ${Date.now()}`;
-    const admin = createServiceRoleClient();
-
-    // Seed a view; active_view_id stays null so Default is the current active view.
-    const { data: view } = await admin.from('saved_views').insert({
-      agent_id: VSD_AGENT_ID,
-      name: viewName,
-      filters: VSD_FILTERS,
-    }).select('id').single();
-    if (!view) throw new Error('Failed to seed view');
-
-    await page.setViewportSize({ width: 1024, height: 800 });
-    await loginAs(page, VSD_EMAIL);
-    await page.goto('/agent');
-    await page.reload();
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
-
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true }).click();
-
-    // URL should update to include the view ID (via client-side router.push)
-    await page.waitForURL(/view=/, { timeout: 10000 });
-
-    await expect(page.getByTestId('views-filters-section')).toHaveCount(0);
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true');
-
-    // Cleanup
-    await admin.from('saved_views').delete().eq('id', view.id);
-  });
-
-  test('selecting Default from the toolbar switches to Default view', async ({ page }) => {
-    const viewName = `Switcher Default ${Date.now()}`;
-    const admin = createServiceRoleClient();
-
-    // Seed a view and navigate to it via URL param so we start from a non-Default state.
-    const { data: view } = await admin.from('saved_views').insert({
-      agent_id: VSD_AGENT_ID,
-      name: viewName,
-      filters: VSD_FILTERS,
-    }).select('id').single();
-    if (!view) throw new Error('Failed to seed view');
-
-    await loginAs(page, VSD_EMAIL);
-    await page.goto(`/agent?view=${view.id}`);
-
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true }).click();
-
-    // URL changes from ?view=<id> to /agent (no params)
-    await page.waitForURL('/agent', { timeout: 10000 });
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true');
-
-    // Cleanup
-    await admin.from('saved_views').delete().eq('id', view.id);
-  });
-
-});
-
-test.describe('Active View Persistence', () => {
-  test.describe.configure({ mode: 'serial' });
-
-  const ACTIVE_VIEW_EMAIL = 'admin@example.com';
-  const ACTIVE_VIEW_AGENT_ID = '00000000-0000-0000-0000-000000000011';
-
-  let ticketUrl: string;
-
-  test.beforeAll(async () => {
-    const admin = createServiceRoleClient();
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Persist %');
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Delete Persist %');
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Temp View %');
-    await admin.from('profiles').update({ active_view_id: null }).eq('id', ACTIVE_VIEW_AGENT_ID);
-
-    const { data: ticket } = await admin
-      .from('tickets')
-      .select('id, slug')
-      .eq('title', 'Password reset not working')
-      .single();
-    ticketUrl = `/tickets/${ticket!.id}/${ticket!.slug}`;
-  });
-
-  test.afterEach(async () => {
-    // Reset stored active view to avoid bleeding between tests.
-    const admin = createServiceRoleClient();
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Persist %');
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Delete Persist %');
-    await admin.from('saved_views').delete().eq('agent_id', ACTIVE_VIEW_AGENT_ID).like('name', 'Temp View %');
-    await admin
-      .from('profiles')
-      .update({ active_view_id: null })
-      .eq('id', ACTIVE_VIEW_AGENT_ID);
-  });
-
-  test('saved view is restored after navigating to a ticket and back', async ({ page }) => {
-    const token = `persist-${Date.now()}`;
-    const viewName = `Persist ${token}`;
-
-    await loginAs(page, ACTIVE_VIEW_EMAIL);
-    // Start with a filter so the saved view holds something non-trivial.
-    await page.goto(`/agent?status=closed&q=${encodeURIComponent(token)}`);
-
-    // Expand panel and create a named view.
-    await openViewsFilters(page);
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    // Verify the view is active.
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Navigate to a ticket detail page (simulates opening a ticket from the list).
-    await page.goto(ticketUrl);
-    await page.waitForURL(/\/tickets\//, { timeout: 10000 });
-
-    // Navigate back to /agent with NO query params (simulates clicking nav link).
-    await page.goto('/agent');
-    await page.waitForLoadState('networkidle');
-
-    // The previously-selected view should be restored automatically.
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Clean up the test view.
-    await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-    await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await page.waitForTimeout(500);
-  });
-
-  test('selecting Default clears stored preference; navigating back shows Default', async ({ page }) => {
-    // Seed an active view directly in the DB.
-    const admin = createServiceRoleClient();
-    const { data: agent } = await admin
-      .from('profiles')
-      .select('id')
-      .eq('email', ACTIVE_VIEW_EMAIL)
-      .single();
-
-    const { data: view } = await admin
-      .from('saved_views')
-      .insert({
-        agent_id: agent!.id,
-        name: `Temp View ${Date.now()}`,
-        filters: { type: 'json', data: {}, sql: '' },
-      })
-      .select('id')
-      .single();
-
-    await admin
-      .from('profiles')
-      .update({ active_view_id: view!.id })
-      .eq('id', agent!.id);
-
-    try {
-      await loginAs(page, ACTIVE_VIEW_EMAIL);
-      await page.goto('/agent');
-      await page.waitForLoadState('networkidle');
-
-      // Expand panel and click Default.
-      await openViewsFilters(page);
-      await page.getByTestId('show-filters-btn').click();
-      await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true }).click();
-      await openViewsFilters(page);
-      await page.waitForLoadState('networkidle');
-
-      // Navigate to a ticket and back.
-      await page.goto(ticketUrl);
-      await page.goto('/agent');
-      await page.waitForLoadState('networkidle');
-
-      // Default view should be shown, not the seeded saved view.
-      await page.getByTestId('show-filters-btn').click();
-      await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    } finally {
-      await admin.from('saved_views').delete().eq('id', view!.id);
-    }
-  });
-
-  test('deleting the stored active view falls back to Default', async ({ page }) => {
-    const token = `delete-persist-${Date.now()}`;
-    const viewName = `Delete Persist ${token}`;
-
-    await loginAs(page, ACTIVE_VIEW_EMAIL);
-    await page.goto(`/agent?status=open`);
-    await openViewsFilters(page);
-    await page.getByTestId('show-filters-btn').click();
-    await page.getByTestId('quick-views-bar').getByRole('button', { name: 'Add New View', exact: true }).click();
-    await page.waitForURL(/view=/, { timeout: 10000 });
-    await nameNewViewForTest(page, viewName);
-
-    // View is now the active one (stored in DB).
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: viewName, exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
-
-    // Delete the view while it is the active one.
-    await page.getByRole('button', { name: 'Actions for ' + viewName, exact: true }).click();
-    await page.getByRole('button', { name: 'Delete view', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Delete view?', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
-    await page.waitForTimeout(500);
-
-    // Navigate away and back.
-    await page.goto(ticketUrl);
-    await page.goto('/agent');
-    await page.waitForLoadState('networkidle');
-
-    // Should fall back to Default (ON DELETE SET NULL cleared active_view_id).
-    await expect(page.getByTestId('quick-views-bar').getByRole('button', { name: 'Default', exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 10000 });
+    // A change stays on the view as a draft instead of dropping it.
+    await filters.getByRole('button', { name: 'Status: Closed', exact: true }).click();
+    await filters.getByRole('listbox', { name: 'Status' }).getByRole('option', { name: 'Open', exact: true }).click();
+    await filters.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expectAgentFilters(page, new RegExp(`view=${viewId}.*draft=1|draft=1.*view=${viewId}`));
+    await expect.poll(() => new URL(page.url()).searchParams.get('status')).toBe('closed,open');
   });
 });
 
@@ -1715,7 +1039,7 @@ test.describe('Personal stats on Reports', () => {
 
 // A realtime ticket change refreshes /agent (router.refresh). The refresh must not
 // drop the active filters when reloading the results.
-test.describe('Filter panel across a realtime refresh', () => {
+test.describe('Filter control across a realtime refresh', () => {
   const prefix = `RTF-${Math.random().toString(36).slice(2, 8)}`;
   const OLD_MS = 25 * 3600_000;
 
@@ -1730,21 +1054,21 @@ test.describe('Filter panel across a realtime refresh', () => {
     await expect(page.getByTestId('dashboard-realtime-status')).toHaveAttribute('data-status', 'SUBSCRIBED', {
       timeout: 15000,
     });
-    await openViewsFilters(page);
 
-    const survey = page.getByTestId('filter-survey');
-    const status = survey.locator('.sd-question[data-name="status"]');
-    const closed = status.getByRole('checkbox', { name: 'Closed' });
-    await expect(closed).toBeChecked();
     // Apply status and email filters before the realtime update.
-    await status.locator('label').filter({ hasText: 'Closed' }).click();
+    let modal = await openAllFilters(page);
+    const status = modal.getByRole('group', { name: 'Status', exact: true });
+    const closed = status.getByRole('checkbox', { name: 'Closed', exact: true });
+    const email = modal.getByRole('textbox', { name: 'Submitter Email', exact: true });
+    // No status is ticked by default: that means every status.
     await expect(closed).not.toBeChecked();
-    const email = page.getByLabel('Submitter Email');
+    await status.getByText('Closed', { exact: true }).click();
+    await expect(closed).toBeChecked();
     await email.fill('alice@example.com');
-    await email.blur();
+    await modal.getByRole('button', { name: 'Show results', exact: true }).click();
     await expectAgentFilters(page, /email=alice%40example\.com/);
 
-    // A ticket matching the page's search: it shows up only once the refresh has rendered.
+    // A closed ticket matching the page's search: it shows up only once the refresh has rendered.
     const svc = createServiceRoleClient();
     const { data: alice, error: aErr } = await svc.from('profiles').select('id').eq('email', 'alice@example.com').single();
     if (aErr) throw new Error(aErr.message);
@@ -1758,26 +1082,29 @@ test.describe('Filter panel across a realtime refresh', () => {
       slug: `${prefix.toLowerCase()}-live-ticket-${Date.now()}`,
       creator_id: alice.id,
       type_id: type.id,
+      status: 'closed',
       created_at: old,
       updated_at: old,
     });
     if (error) throw new Error(error.message);
 
     await expect(page.getByTestId('agent-ticket-table').getByText(title)).toBeVisible({ timeout: 15000 });
-    await expectAgentFilters(page, /email=alice%40example[.]com&status=open%2Cpending/);
-    await expect(closed).not.toBeChecked();
-    await expect(status.getByRole('checkbox', { name: 'Open' })).toBeChecked();
+    await expectAgentFilters(page, /email=alice%40example[.]com&status=closed/);
+    modal = await openAllFilters(page);
+    await expect(closed).toBeChecked();
+    await expect(status.getByRole('checkbox', { name: 'Open', exact: true })).not.toBeChecked();
     await expect(email).toHaveValue('alice@example.com');
   });
 
-  test('clearing unchanged filters keeps the form and ticket search', async ({ page }) => {
+  test('Clear All clears the filters but keeps the ticket search', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
-    await page.goto('/agent?q=' + prefix);
-    await openViewsFilters(page);
+    await page.goto(`/agent?q=${prefix}&status=closed`);
+    const filters = await waitForFilterControl(page);
     const search = page.getByLabel('Search tickets', { exact: true });
     await expect(search).toHaveValue(prefix);
-    await page.getByRole('button', { name: 'Clear All' }).click();
+    await filters.getByRole('button', { name: 'Clear All', exact: true }).click();
+    await expectAgentFilters(page, new RegExp(`/agent\\?q=${prefix}$`));
     await expect(search).toHaveValue(prefix);
-    await expect(page.getByLabel('Submitter Email')).toBeVisible();
+    await expect(filters.getByRole('button', { name: 'All Filters', exact: true })).toBeVisible();
   });
 });

@@ -200,7 +200,7 @@ test.describe('Tickets', () => {
     await page.goto('/tickets');
 
     await page.getByLabel('Search tickets').fill('E2E Test');
-    await page.getByRole('button', { name: 'Search' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
 
     await expect(page.getByText('E2E Test Ticket')).toBeVisible({ timeout: 10000 });
   });
@@ -230,7 +230,10 @@ test.describe('Tickets', () => {
     // Log in at desktop width (the helper waits for the desktop user menu).
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/tickets?status=active');
-    await expect(page.getByRole('link', { name: 'Open', exact: true })).toHaveAttribute('aria-current', 'page');
+    // status=active is the Status filter's "Open" choice.
+    await expect(
+      page.getByRole('group', { name: 'Ticket filters' }).getByRole('button', { name: 'Status: Open', exact: true }),
+    ).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );

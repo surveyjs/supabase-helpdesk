@@ -1,7 +1,7 @@
 import { test, expect, Page } from './fixtures';
 import { createServiceRoleClient } from '../helpers/supabase';
 import { loginViaForm } from '../helpers/auth';
-import { openViewsFilters } from '../helpers/agent-dashboard';
+import { openAllFilters } from '../helpers/agent-dashboard';
 
 async function loginAs(page: Page, email: string, password = 'Password123') {
   await loginViaForm(page, email, password);
@@ -136,12 +136,9 @@ test.describe('Subscription Tiers', () => {
     await page.goto('/agent');
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // Expand the consolidated Views & Filters panel
-    await openViewsFilters(page);
-
-    // There should be a tier filter dropdown
-    const tierFilter = page.getByLabel('Tier');
-    await expect(tierFilter).toBeVisible({ timeout: 5000 });
+    // All Filters lists every field, Tier included.
+    const modal = await openAllFilters(page);
+    await expect(modal.getByRole('group', { name: 'Tier', exact: true })).toBeVisible();
   });
 
   test('agent dashboard shows tier badge for tiered users', async ({ page }) => {
@@ -149,10 +146,10 @@ test.describe('Subscription Tiers', () => {
     await page.goto('/agent');
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // At least one tier badge should be visible (Alice has Enterprise tier from seed)
-    const badges = page.getByTestId('tier-badge');
-    const count = await badges.count();
-    expect(count).toBeGreaterThan(0);
+    // The tier shows under the submitter (Alice has the Enterprise tier from seed).
+    await expect(
+      page.getByTestId('agent-ticket-table').getByTestId('license-status').filter({ hasText: 'Enterprise' }).first(),
+    ).toBeVisible();
   });
 
   test('tier filter filters tickets by tier', async ({ page }) => {

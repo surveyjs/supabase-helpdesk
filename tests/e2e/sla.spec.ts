@@ -1,7 +1,7 @@
 import { test, expect, Page } from './fixtures';
 import { createServiceRoleClient } from '../helpers/supabase';
 import { loginViaForm } from '../helpers/auth';
-import { openViewsFilters } from '../helpers/agent-dashboard';
+import { waitForFilterControl } from '../helpers/agent-dashboard';
 
 /**
  * Helper: log in via the login form (delegates to the shared, retry-hardened helper).
@@ -147,10 +147,9 @@ test.describe('SLA on Agent Dashboard', () => {
     await page.goto('/agent');
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // Expand the consolidated Views & Filters panel
-    await openViewsFilters(page);
-
-    await expect(page.getByRole('combobox', { name: /Sort/i })).toBeVisible();
+    const filters = await waitForFilterControl(page);
+    await filters.getByRole('button', { name: 'Sort By', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: 'Sort By' }).getByRole('option', { name: 'SLA Risk' })).toBeVisible();
   });
 
   test('sorting by SLA Risk works', async ({ page }) => {

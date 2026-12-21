@@ -23,9 +23,11 @@ import {
 } from '@/lib/filters/ticket-filter-survey';
 import type { SurveyJsonDefinition } from '@/lib/constants/survey-ui-config';
 
+// The placeholder is as tall as the row of filter chips (SurveyJS small
+// actions, 28.75px), so the ticket list does not move when the control mounts.
 const Survey = dynamic(() => import('survey-react-ui').then((mod) => mod.Survey), {
   ssr: false,
-  loading: () => <div aria-hidden="true" data-testid="views-filters-skeleton" className="h-8 rounded bg-gray-50 motion-safe:animate-pulse" />,
+  loading: () => <div aria-hidden="true" data-testid="views-filters-skeleton" className="h-[28.75px] rounded bg-gray-50 motion-safe:animate-pulse" />,
 });
 
 function getAgentPresets(agentId: string) {

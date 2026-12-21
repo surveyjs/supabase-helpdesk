@@ -245,7 +245,8 @@ test.describe('Posts, Comments & Notes', () => {
     // After a successful submission the comment form collapses back to the
     // Reply trigger on the parent post card.
     await expect(rootReplyCard.locator('[data-testid="add-comment-btn"]')).toBeVisible({ timeout: 15000 });
-    await expect(rootReplyCard.locator('form')).toHaveCount(0);
+    // The composer is gone; Alice's own comments keep their Delete forms (#141).
+    await expect(rootReplyCard.locator('form:has(textarea)')).toHaveCount(0);
     await expect(page.getByText(commentText).first()).toBeVisible({ timeout: 15000 });
   });
 

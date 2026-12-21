@@ -115,8 +115,9 @@ export default async function MyTicketsPage({
     return { ticketsForList, count, error, status };
   }
 
-  let { ticketsForList, count, error: ticketError, status } = await fetchPage(requestedPage);
-  if (requestedPage > 1 && ((!ticketError && ticketsForList.length === 0) || status === 416)) {
+  const firstPage = await fetchPage(requestedPage);
+  let { ticketsForList, count, error: ticketError } = firstPage;
+  if (requestedPage > 1 && ((!ticketError && ticketsForList.length === 0) || firstPage.status === 416)) {
     // Past the last page (e.g. ?page=999): probe page 1 for the total, then show the last page.
     const probe = await fetchPage(1);
     const lastPage = clampPage(requestedPage, Math.ceil((probe.count ?? 0) / PAGE_SIZE));

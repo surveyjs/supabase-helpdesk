@@ -64,8 +64,9 @@ export default async function PublicTicketsPage({
     return query.range(from, from + PAGE_SIZE - 1);
   };
 
-  let { data: tickets, count, error: ticketError, status } = await fetchPage(requestedPage);
-  if (requestedPage > 1 && ((!ticketError && (tickets ?? []).length === 0) || status === 416)) {
+  const firstPage = await fetchPage(requestedPage);
+  let { data: tickets, count, error: ticketError } = firstPage;
+  if (requestedPage > 1 && ((!ticketError && (tickets ?? []).length === 0) || firstPage.status === 416)) {
     const probe = await fetchPage(1);
     const lastPage = clampPage(requestedPage, Math.ceil((probe.count ?? 0) / PAGE_SIZE));
     ({ data: tickets, count, error: ticketError } = probe.error || lastPage === 1 ? probe : await fetchPage(lastPage));

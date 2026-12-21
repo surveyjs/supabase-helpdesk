@@ -51,6 +51,7 @@ export function TicketForm({
   sourceArticleId,
   aiAutoCategEnabled,
   aiDuplicateEnabled,
+  showTypeField = true,
 }: {
   ticketTypes: TicketType[];
   categories: Category[];
@@ -76,6 +77,8 @@ export function TicketForm({
   sourceArticleId?: number | null;
   aiAutoCategEnabled?: boolean;
   aiDuplicateEnabled?: boolean;
+  /** Agents pick the ticket type; customers get the default one (#145). */
+  showTypeField?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(createTicket, initialState);
   const [suggestions, setSuggestions] = useState<SuggestedArticle[]>([]);
@@ -231,6 +234,31 @@ export function TicketForm({
     setUserModifiedFields((prev) => new Set(prev).add(fieldName));
   }
 
+  const categoryField = categories.length > 0 ? (
+    <div>
+      <label htmlFor="category_id" className="block text-sm font-medium text-gray-700 mb-1">
+        Category
+        {aiSuggestions.suggestedCategoryId && !userModifiedFields.has('category_id') && (
+          <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-category">AI suggested</span>
+        )}
+      </label>
+      <select
+        id="category_id"
+        name="category_id"
+        defaultValue={initialCategory ?? ''}
+        onChange={() => markFieldModified('category_id')}
+        className="block w-full form-select"
+      >
+        <option value="">None</option>
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  ) : null;
+
   useEffect(() => {
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -302,6 +330,14 @@ export function TicketForm({
           {state.error}
         </div>
       )}
+      {!showTypeField && state.fieldErrors?.type_id && (
+        <div
+          role="alert"
+          className="p-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm"
+        >
+          {state.fieldErrors.type_id}
+        </div>
+      )}
 
       <div>
         <label htmlFor="title" className="block text-sm font-medium text-gray-700 mb-1">
@@ -367,31 +403,39 @@ export function TicketForm({
         )}
       </div>
 
+      {!showTypeField && (
+        // Customers don't pick a type (#145): the default type, or the one
+        // AI auto-categorization suggests (applyAiSuggestions sets it by id).
+        <input type="hidden" id="type_id" name="type_id" defaultValue={defaultType} />
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="type_id" className="block text-sm font-medium text-gray-700 mb-1">
-            Type
-            {aiSuggestions.suggestedTypeId && !userModifiedFields.has('type_id') && (
-              <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-type">AI suggested</span>
+        {showTypeField && (
+          <div>
+            <label htmlFor="type_id" className="block text-sm font-medium text-gray-700 mb-1">
+              Type
+              {aiSuggestions.suggestedTypeId && !userModifiedFields.has('type_id') && (
+                <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-type">AI suggested</span>
+              )}
+            </label>
+            <select
+              id="type_id"
+              name="type_id"
+              defaultValue={defaultType}
+              onChange={() => markFieldModified('type_id')}
+              className="block w-full form-select"
+            >
+              {ticketTypes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            {state.fieldErrors?.type_id && (
+              <p className="mt-1 text-sm text-red-600">{state.fieldErrors.type_id}</p>
             )}
-          </label>
-          <select
-            id="type_id"
-            name="type_id"
-            defaultValue={defaultType}
-            onChange={() => markFieldModified('type_id')}
-            className="block w-full form-select"
-          >
-            {ticketTypes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          {state.fieldErrors?.type_id && (
-            <p className="mt-1 text-sm text-red-600">{state.fieldErrors.type_id}</p>
-          )}
-        </div>
+          </div>
+        )}
 
         <div>
           <label htmlFor="urgency" className="block text-sm font-medium text-gray-700 mb-1">
@@ -416,32 +460,12 @@ export function TicketForm({
             <p className="mt-1 text-sm text-red-600">{state.fieldErrors.urgency}</p>
           )}
         </div>
+
+        {/* Without Type, Category takes its place next to Urgency. */}
+        {!showTypeField && categoryField}
       </div>
 
-      {categories.length > 0 && (
-        <div>
-          <label htmlFor="category_id" className="block text-sm font-medium text-gray-700 mb-1">
-            Category
-            {aiSuggestions.suggestedCategoryId && !userModifiedFields.has('category_id') && (
-              <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-category">AI suggested</span>
-            )}
-          </label>
-          <select
-            id="category_id"
-            name="category_id"
-            defaultValue={initialCategory ?? ''}
-            onChange={() => markFieldModified('category_id')}
-            className="block w-full form-select"
-          >
-            <option value="">None</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {showTypeField && categoryField}
 
       <div>
         <label htmlFor="body_md" className="block text-sm font-medium text-gray-700 mb-1">

@@ -224,11 +224,6 @@ test.describe('Ticket creation from article', () => {
     // Title should be pre-filled (also confirms page has loaded and hydrated)
     await expect(page.getByLabel('Title')).toHaveValue('Question about: How to create a ticket', { timeout: 10000 });
 
-    // Wait for the type dropdown to be ready before selecting
-    const typeSelect = page.getByLabel('Type');
-    await expect(typeSelect).toBeVisible({ timeout: 10000 });
-    await typeSelect.selectOption({ label: 'Issue' });
-
     const descField = page.locator('[data-testid="markdown-editor"]').first().locator('textarea[name="textarea"]');
     await expect(descField).toBeVisible({ timeout: 10000 });
     await descField.fill('I followed the article but still have a question.');

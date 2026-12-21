@@ -111,7 +111,6 @@ test.describe('Tickets', () => {
     await page.goto('/tickets/new');
 
     await page.getByLabel('Title').fill('E2E Test Ticket');
-    await page.getByLabel('Type').selectOption({ label: 'Issue' });
     await page.getByLabel('Urgency').selectOption('high');
     // Description field uses MarkdownEditor
     const descEditor = page.locator('[data-testid="markdown-editor"]');
@@ -145,7 +144,8 @@ test.describe('Tickets', () => {
     await expect(sidebarSurvey.locator('.sd-question[data-name="urgency"]')).toBeVisible({ timeout: 20000 });
     await expect(sidebarSurvey.locator('.sd-question[data-name="type_id"]')).toBeVisible({ timeout: 20000 });
     await expect(sidebar.getByText('Type')).toBeVisible();
-    await expect(sidebar.getByText('Issue').first()).toBeVisible();
+    // Customers don't pick a type (#145): the ticket gets the default type.
+    await expect(sidebar.getByText('Question').first()).toBeVisible();
     await expect(sidebar.getByText('Urgency')).toBeVisible();
     await expect(sidebar.getByText('High').first()).toBeVisible();
 

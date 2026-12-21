@@ -100,7 +100,6 @@ test.describe('Inline image paste in post editor', () => {
 
     await expect(page.getByLabel('Title')).toBeVisible({ timeout: 10000 });
     await page.getByLabel('Title').fill('E2E Inline Image Paste Ticket');
-    await page.getByLabel('Type').selectOption({ label: 'Issue' });
 
     const editorTextarea =
       '[data-testid="markdown-editor"] textarea[name="textarea"]';

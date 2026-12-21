@@ -81,7 +81,6 @@ test.describe('Attach file(s) editor button', () => {
 
     await expect(page.getByLabel('Title')).toBeVisible({ timeout: 10000 });
     await page.getByLabel('Title').fill('E2E Attach Files Ticket');
-    await page.getByLabel('Type').selectOption({ label: 'Issue' });
 
     const editorTextarea =
       '[data-testid="markdown-editor"] textarea[name="textarea"]';

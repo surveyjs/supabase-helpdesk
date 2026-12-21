@@ -1,6 +1,7 @@
 .filtersScrollbar {
-  --scrollbar-thumb: #cccccc;
-  --scrollbar-thumb-hover: #a6a6a6;
+  /* Tailwind gray scale, like the rest of the app's neutrals. */
+  --scrollbar-thumb: var(--color-gray-300);
+  --scrollbar-thumb-hover: var(--color-gray-400);
 }
 
 @supports selector(::-webkit-scrollbar) {

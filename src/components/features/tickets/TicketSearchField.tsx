@@ -8,8 +8,8 @@ export function TicketSearchField({ label, search, clearHref }: {
   const clearClassName = styles.clear + ' flex items-center rounded-r-md px-2.5 focus-visible:outline-2 focus-visible:outline-blue-600';
   const clearIcon = (
     <svg aria-hidden="true" focusable="false" width={15} height={15} viewBox="0 0 16 16" style={{ flex: 'none' }}>
-      <circle cx="8" cy="8" r="8" fill="#6b7280" />
-      <path d="M5.5 5.5l5 5m0-5l-5 5" fill="none" stroke="#fff" strokeWidth="1.25" strokeLinecap="round" />
+      <circle cx="8" cy="8" r="8" className="fill-gray-500" />
+      <path d="M5.5 5.5l5 5m0-5l-5 5" fill="none" className="stroke-white" strokeWidth="1.25" strokeLinecap="round" />
     </svg>
   );
 

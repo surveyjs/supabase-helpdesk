@@ -166,7 +166,7 @@ export default async function MyTicketsPage({
             />
             <button
               type="submit"
-              className="h-[36px] shrink-0 px-3 text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
+              className="h-[36px] shrink-0 px-3 text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700 focus-visible:outline-2 focus-visible:outline-blue-600"
             >
               Search
             </button>

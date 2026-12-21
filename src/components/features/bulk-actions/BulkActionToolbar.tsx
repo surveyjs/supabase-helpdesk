@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useRef, useState, useTransition, type RefObject } from 'react';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { useBulkSelect } from './BulkSelectProvider';
 import {
   bulkChangeStatus,
@@ -45,12 +46,11 @@ function BulkConfirmationDialog({
   const ticketLabel = count === 1 ? 'ticket' : 'tickets';
 
   return (
-    <dialog
+    <Dialog
       ref={dialogRef}
       role="alertdialog"
       aria-labelledby={`${id}-heading`}
       aria-describedby={`${id}-description`}
-      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
     >
       <form
         action={(formData) => {
@@ -59,15 +59,17 @@ function BulkConfirmationDialog({
           onConfirm(formData);
         }}
       >
-        <div className="border-b border-gray-200 px-5 py-4">
-          <h2 id={`${id}-heading`} className="text-lg font-semibold">
+        <DialogHeader>
+          <DialogTitle id={`${id}-heading`}>
             {verb} {count} {ticketLabel}?
-          </h2>
-        </div>
-        <p id={`${id}-description`} className="px-5 py-4 text-sm text-gray-700">
-          {description}
-        </p>
-        <div className="flex justify-end gap-2 px-5 pb-5">
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <p id={`${id}-description`} className="text-sm text-gray-700">
+            {description}
+          </p>
+        </DialogBody>
+        <DialogFooter>
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
@@ -83,9 +85,9 @@ function BulkConfirmationDialog({
           >
             {verb} {ticketLabel}
           </button>
-        </div>
+        </DialogFooter>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 

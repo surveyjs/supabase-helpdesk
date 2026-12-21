@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { mergeTickets, type TicketLinkCandidate } from '@/lib/actions/merge';
 import { MarkdownEditor } from '@/components/features/tickets/MarkdownEditor';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { TicketActionButton } from './TicketActionButton';
 import { TicketLookup, TicketLookupSummary, ticketLookupButtonClass } from './TicketLookup';
 
@@ -67,20 +68,20 @@ export function MergeTicketForm({ ticket }: { ticket: TicketLinkCandidate }) {
   return (
     <>
       <TicketActionButton title="Merge into…" onAction={open} />
-      <dialog
+      <Dialog
         ref={dialog}
+        size="xl"
         aria-labelledby="merge-tickets-heading"
         onClose={() => setIsOpen(false)}
         onCancel={(event) => { if (pending) event.preventDefault(); }}
-        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-lg border border-gray-200 bg-white p-0 text-gray-900 shadow-xl backdrop:bg-gray-900/45"
         data-testid="merge-ticket-form"
       >
-        <header className="border-b border-gray-200 px-5 py-4">
-          <h2 id="merge-tickets-heading" ref={reviewHeading} tabIndex={-1} className="text-lg font-semibold">
+        <DialogHeader>
+          <DialogTitle id="merge-tickets-heading" ref={reviewHeading} tabIndex={-1}>
             {review ? 'Review ticket merge' : 'Merge into another ticket'}
-          </h2>
-        </header>
-        <div className="space-y-4 px-5 py-4 text-sm">
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-4 text-sm">
           <div className="rounded-md border border-gray-200 p-3" data-testid="merge-source-ticket">
             <p className="mb-1 text-xs font-semibold text-gray-700">This ticket will be closed</p>
             <TicketLookupSummary ticket={ticket} />
@@ -160,25 +161,25 @@ export function MergeTicketForm({ ticket }: { ticket: TicketLinkCandidate }) {
               {error && <p role="alert" className="text-red-700">{error}</p>}
             </>
           )}
-        </div>
-        <footer className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+        </DialogBody>
+        <DialogFooter>
           <button type="button" disabled={pending} className={ticketLookupButtonClass}
             onClick={() => review ? setReview(false) : dialog.current?.close()}>
             {review ? 'Back' : 'Cancel'}
           </button>
           {review ? (
             <button type="button" disabled={pending || noteTooLong} onClick={confirm}
-              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
               {pending ? 'Merging…' : 'Merge tickets'}
             </button>
           ) : (
             <button type="button" disabled={!eligible} onClick={() => setReview(true)}
-              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+              className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
               Continue
             </button>
           )}
-        </footer>
-      </dialog>
+        </DialogFooter>
+      </Dialog>
     </>
   );
 }

@@ -196,7 +196,7 @@ export default async function AgentDashboardPage({
             <input key={name} type="hidden" name={name} value={value} />
           ))}
           <TicketSearchField key={search} label="Search tickets" search={search} clearHref={clearSearchHref} />
-          <button type="submit" className="h-[36px] shrink-0 rounded bg-gray-100 px-3 text-sm text-gray-700 hover:bg-gray-200">
+          <button type="submit" className="h-[36px] shrink-0 rounded bg-gray-100 px-3 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600">
             Search
           </button>
           <IntentPrefetchLink

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { createSavedViewReturnId, deleteSavedView, renameSavedView, setAgentActiveView, updateSavedViewDefinition } from '@/lib/actions/saved-views';
 import { ViewsFiltersCollapsible } from './ViewsFiltersCollapsible';
 import { AGENT_FILTERS_HIDDEN_COOKIE } from './agent-filters-cookie';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import styles from './AgentFiltersLayout.module.css';
 
 type FilterProps = Omit<ComponentProps<typeof ViewsFiltersCollapsible>, 'className'> & {
@@ -238,31 +239,19 @@ export function AgentFiltersLayout({
       {searchControls}
 
       {isRenaming && (
-        <dialog
+        <Dialog
           ref={renameDialogRef}
           aria-labelledby="rename-view-heading"
           onCancel={(event) => {
             event.preventDefault();
             if (!busy) closeEditor();
           }}
-          className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
         >
           <form onSubmit={handleRenameView}>
-            <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4">
-              <h2 id="rename-view-heading" className="text-lg font-semibold">Rename view</h2>
-              <button
-                type="button"
-                aria-label="Close"
-                disabled={busy}
-                onClick={closeEditor}
-                className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-blue-600"
-              >
-                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-5" aria-hidden="true">
-                  <path d="m6 6 8 8m0-8-8 8" strokeLinecap="round" />
-                </svg>
-              </button>
-            </div>
-            <div className="px-5 py-4">
+            <DialogHeader onClose={closeEditor} closeDisabled={busy}>
+              <DialogTitle id="rename-view-heading">Rename view</DialogTitle>
+            </DialogHeader>
+            <DialogBody>
               <label htmlFor="rename-view-name" className="mb-2 block text-sm font-medium">View name</label>
               <input
                 ref={renameInputRef}
@@ -275,8 +264,8 @@ export function AgentFiltersLayout({
                 required
               />
               {viewError && <p role="alert" className="mt-2 text-sm text-red-700">{viewError}</p>}
-            </div>
-            <div className="flex justify-end gap-2 px-5 pb-5">
+            </DialogBody>
+            <DialogFooter>
               <button
                 type="button"
                 onClick={closeEditor}
@@ -292,13 +281,13 @@ export function AgentFiltersLayout({
               >
                 {busy ? 'Saving…' : 'Save'}
               </button>
-            </div>
+            </DialogFooter>
           </form>
-        </dialog>
+        </Dialog>
       )}
 
       {deleteTarget && (
-        <dialog
+        <Dialog
           ref={deleteDialogRef}
           role="alertdialog"
           aria-labelledby="delete-view-heading"
@@ -307,29 +296,17 @@ export function AgentFiltersLayout({
             event.preventDefault();
             if (!busy) cancelDeleteView();
           }}
-          className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-gray-200 bg-white text-gray-900 shadow-xl backdrop:bg-gray-900/45"
         >
-          <div className="flex items-center justify-between gap-4 border-b border-gray-200 px-5 py-4">
-            <h2 id="delete-view-heading" className="text-lg font-semibold">Delete view?</h2>
-            <button
-              type="button"
-              aria-label="Close"
-              disabled={busy}
-              onClick={cancelDeleteView}
-              className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-blue-600"
-            >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-5" aria-hidden="true">
-                <path d="m6 6 8 8m0-8-8 8" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-          <div className="px-5 py-4">
+          <DialogHeader onClose={cancelDeleteView} closeDisabled={busy}>
+            <DialogTitle id="delete-view-heading">Delete view?</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
             <p id="delete-view-description" className="wrap-anywhere text-sm text-gray-700">
               Are you sure you want to delete “{deleteTarget.name}”?
             </p>
             {viewError && <p role="alert" className="mt-2 text-sm text-red-700">{viewError}</p>}
-          </div>
-          <div className="flex justify-end gap-2 px-5 pb-5">
+          </DialogBody>
+          <DialogFooter>
             <button
               ref={deleteCancelRef}
               type="button"
@@ -347,8 +324,8 @@ export function AgentFiltersLayout({
             >
               {busy ? 'Deleting…' : 'Delete'}
             </button>
-          </div>
-        </dialog>
+          </DialogFooter>
+        </Dialog>
       )}
 
       <div
@@ -360,7 +337,7 @@ export function AgentFiltersLayout({
         <button
           type="button"
           onClick={() => setHiddenAndRemember(!hidden)}
-          className="inline-flex items-center gap-1.5 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="inline-flex items-center gap-1.5 rounded border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-600"
           aria-expanded={!hidden}
           aria-controls={hidden ? undefined : 'agent-filters-panel'}
           data-testid="show-filters-btn"
@@ -384,9 +361,10 @@ export function AgentFiltersLayout({
                 onClick={() => selectView(v.id)}
                 aria-pressed={active}
                 disabled={busy}
-                className={`rounded px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                className={`rounded px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-blue-600 ${
                   active
-                    ? 'text-white'
+                    // Offset so the outline clears the pill's own blue fill.
+                    ? 'text-white focus-visible:outline-offset-2'
                     : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
                 }`}
                 data-testid="quick-view-btn"

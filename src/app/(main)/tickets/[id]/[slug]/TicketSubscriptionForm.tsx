@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import dynamic from 'next/dynamic';
 import { useFormStatus } from 'react-dom';
 import { ActionContainer } from 'survey-core';
+import { SurveyThemeScope } from '@/components/features/survey/SurveyThemeScope';
 import { followTicket, unfollowTicket } from '@/lib/actions/tickets';
 
 // Standalone SurveyJS actions generate different DOM IDs on the server and client.
@@ -42,7 +43,7 @@ function SubscriptionButton({ isFollowing, formRef }: {
   }, [bar, followIcon, formRef, isFollowing, pending, unfollowIcon]);
 
   return (
-    <div className="sd-theme-root">
+    <SurveyThemeScope>
       <svg className="absolute size-0" aria-hidden="true" focusable="false">
         <symbol id={'icon-' + followIcon} viewBox="0 0 24 24">
           <path fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" d="M10 21h4m-10-4 1.4-1.4C7.2 13.8 8 11 8 8a4 4 0 1 1 8 0c0 3 .8 5.8 2.6 7.6L20 17H4Z" />
@@ -52,7 +53,7 @@ function SubscriptionButton({ isFollowing, formRef }: {
         </symbol>
       </svg>
       <SurveyActionBar model={bar} />
-    </div>
+    </SurveyThemeScope>
   );
 }
 

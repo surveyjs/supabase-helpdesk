@@ -105,7 +105,7 @@ export default async function PublicTicketsPage({
             />
             <button
               type="submit"
-              className="px-3 h-[36px] text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700"
+              className="px-3 h-[36px] text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700 focus-visible:outline-2 focus-visible:outline-blue-600"
             >
               Search
             </button>

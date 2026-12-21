@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { searchTicketLinkCandidates, type TicketLinkCandidate } from '@/lib/actions/merge';
 
-export const ticketLookupButtonClass = 'rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50';
+export const ticketLookupButtonClass = 'rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50';
 
 export function TicketLookupSummary({ ticket }: { ticket: TicketLinkCandidate }) {
   return (

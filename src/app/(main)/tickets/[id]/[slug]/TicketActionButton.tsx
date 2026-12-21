@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { ActionContainer } from 'survey-core';
+import { SurveyThemeScope } from '@/components/features/survey/SurveyThemeScope';
 
 // Standalone SurveyJS actions generate different DOM IDs on the server and client.
 const SurveyActionBar = dynamic(
@@ -30,8 +31,8 @@ export function TicketActionButton({ title, onAction }: { title: string; onActio
   }, [bar, title, onAction]);
 
   return (
-    <div className="sd-theme-root">
+    <SurveyThemeScope>
       <SurveyActionBar model={bar} />
-    </div>
+    </SurveyThemeScope>
   );
 }

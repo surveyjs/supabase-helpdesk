@@ -794,3 +794,89 @@ describe('Title Editing', () => {
     expect(ticket!.search_vector).not.toBeNull();
   });
 });
+
+// ============================================================
+// AUTHORS DELETE THEIR OWN REPLIES AND COMMENTS (#141)
+// ============================================================
+
+describe('Authors delete their own replies and comments (#141)', () => {
+  async function insertPost(row: Record<string, unknown>): Promise<string> {
+    const { data, error } = await admin
+      .from('posts')
+      .insert({ ticket_id: aliceTicketId, post_type: 'comment', is_private: false, ...row })
+      .select('id')
+      .single();
+    if (error) throw new Error(`insertPost: ${error.message}`);
+    return data!.id;
+  }
+
+  async function exists(id: string): Promise<boolean> {
+    const { data } = await admin.from('posts').select('id').eq('id', id).maybeSingle();
+    return data !== null;
+  }
+
+  async function deleteAs(email: string, id: string): Promise<number> {
+    const client = await clientForUser(email);
+    const { data, error } = await client.from('posts').delete().eq('id', id).select('id');
+    expect(error).toBeNull();
+    return data?.length ?? 0;
+  }
+
+  it('a user can delete their own comment', async () => {
+    const commentId = await insertPost({ author_id: USER_ALICE_ID, body: 'Thanks, it helped!' });
+    expect(await deleteAs('alice@test.com', commentId)).toBe(1);
+    expect(await exists(commentId)).toBe(false);
+  });
+
+  it('a user can delete their own reply', async () => {
+    const replyId = await insertPost({ author_id: USER_ALICE_ID, post_type: 'post', body: 'My reply' });
+    expect(await deleteAs('alice@test.com', replyId)).toBe(1);
+    expect(await exists(replyId)).toBe(false);
+  });
+
+  it("a user cannot delete someone else's comment", async () => {
+    const commentId = await insertPost({ author_id: USER_BOB_ID, body: "Bob's comment" });
+    expect(await deleteAs('alice@test.com', commentId)).toBe(0);
+    expect(await exists(commentId)).toBe(true);
+  });
+
+  it('a user cannot delete their comment once someone else replied to it', async () => {
+    const commentId = await insertPost({ author_id: USER_ALICE_ID, body: 'Question' });
+    const answerId = await insertPost({ author_id: AGENT_ID, parent_comment_id: commentId, body: 'Answer' });
+    expect(await deleteAs('alice@test.com', commentId)).toBe(0);
+    expect(await exists(commentId)).toBe(true);
+    expect(await exists(answerId)).toBe(true);
+  });
+
+  it("counts replies the author cannot see, such as an agent's private comment", async () => {
+    const replyId = await insertPost({ author_id: USER_ALICE_ID, post_type: 'post', body: 'Reply' });
+    await insertPost({ author_id: AGENT_ID, parent_post_id: replyId, is_private: true, body: 'Private' });
+    expect(await deleteAs('alice@test.com', replyId)).toBe(0);
+    expect(await exists(replyId)).toBe(true);
+  });
+
+  it('a user can delete their comment when only they replied to it', async () => {
+    const commentId = await insertPost({ author_id: USER_ALICE_ID, body: 'First' });
+    const ownReplyId = await insertPost({ author_id: USER_ALICE_ID, parent_comment_id: commentId, body: 'Also' });
+    expect(await deleteAs('alice@test.com', commentId)).toBe(1);
+    expect(await exists(ownReplyId)).toBe(false);
+  });
+
+  it('a user cannot delete their original post', async () => {
+    const { data: original } = await admin
+      .from('posts')
+      .select('id')
+      .eq('ticket_id', aliceTicketId)
+      .eq('is_original', true)
+      .single();
+    expect(await deleteAs('alice@test.com', original!.id)).toBe(0);
+    expect(await exists(original!.id)).toBe(true);
+  });
+
+  it("the check answers only for the caller's own posts", async () => {
+    const commentId = await insertPost({ author_id: USER_BOB_ID, body: 'Not yours' });
+    const alice = await clientForUser('alice@test.com');
+    const { data } = await alice.rpc('can_author_delete_post', { p_post_id: commentId });
+    expect(data).toBe(false);
+  });
+});

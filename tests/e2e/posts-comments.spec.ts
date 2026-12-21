@@ -270,6 +270,10 @@ test.describe('Posts, Comments & Notes', () => {
         .filter({ hasText: 'Internal agent note content.' })
         .first(),
     ).toBeVisible({ timeout: 10000 });
+
+    // #147: the note form stays open, and its editor is empty again.
+    await expect(noteEditor.locator('textarea[name="textarea"]')).toHaveValue('');
+    await expect(page.locator('form textarea[name="body"]').last()).toHaveValue('');
   });
 
   test('note not visible to regular user', async ({ page }) => {

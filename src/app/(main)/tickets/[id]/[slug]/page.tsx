@@ -1,7 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
-import { requireAuth } from '@/lib/supabase/auth';
+import { getUser } from '@/lib/supabase/auth';
 import { generateSlug } from '@/lib/utils/slug';
 import { renderMarkdown } from '@/lib/utils/markdown';
 import { formatRelativeTime } from '@/lib/utils/time';
@@ -57,6 +57,7 @@ import { SHORTCUTS_SETTING_KEY, SHORTCUT_ACTIONS, resolveShortcuts } from '@/lib
 import { convertPostKind } from '@/lib/actions/agent';
 import { ChangeOwnerControl } from './ChangeOwnerControl';
 import { TicketDetailsPanel } from './TicketDetailsPanel';
+import { PublicTicketView } from './PublicTicketView';
 import {
   injectCustomFieldsPanel,
   canViewCustomField,
@@ -94,7 +95,11 @@ export default async function TicketDetailPage({
   params: Promise<{ id: string; slug: string }>;
 }) {
   const { id, slug } = await params;
-  const user = await requireAuth();
+  const viewer = await getUser();
+  // Visitors who are not signed in get a read-only page, if public access is
+  // allowed and the ticket is public; otherwise they are sent to log in.
+  if (!viewer) return <PublicTicketView id={id} slug={slug} />;
+  const user = viewer;
   const supabase = await createServerClient();
 
   // Fetch ticket

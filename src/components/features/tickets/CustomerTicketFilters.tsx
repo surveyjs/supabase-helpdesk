@@ -14,6 +14,8 @@ type CustomerTicketFiltersProps = {
   categories: Category[];
   searchParams: Record<string, string>;
   basePath: '/tickets' | '/tickets/public';
+  /** "Followed by me" on Public Tickets; off for visitors who aren't signed in. */
+  showFollowedFilter?: boolean;
 };
 
 const statusChoices = [
@@ -26,9 +28,9 @@ const followedChoices = [
   { value: '0', text: 'No' },
 ];
 
-export function CustomerTicketFilters({ categories, searchParams, basePath }: CustomerTicketFiltersProps) {
+export function CustomerTicketFilters({ categories, searchParams, basePath, showFollowedFilter = true }: CustomerTicketFiltersProps) {
   const router = useRouter();
-  const isPublic = basePath === '/tickets/public';
+  const withFollowed = basePath === '/tickets/public' && showFollowedFilter;
   const categoriesKey = JSON.stringify(categories);
   const model = useMemo(() => {
     const products = JSON.parse(categoriesKey) as Category[];
@@ -37,7 +39,7 @@ export function CustomerTicketFilters({ categories, searchParams, basePath }: Cu
       ...(products.length
         ? [{ name: 'category', title: 'Product', choices: products.map(({ id, name }) => ({ value: id, text: name })) }]
         : []),
-      ...(isPublic
+      ...(withFollowed
         ? [{ name: 'followed', title: 'Followed by me', choices: followedChoices }]
         : []),
     ];
@@ -56,7 +58,7 @@ export function CustomerTicketFilters({ categories, searchParams, basePath }: Cu
         fields: fields.map((field) => ({ ...field, fieldType: 'dropdown', operators: ['equal'] })),
       }],
     });
-  }, [categoriesKey, isPublic]);
+  }, [categoriesKey, withFollowed]);
 
   useEffect(() => {
     const filter = model.getQuestionByName('ticketFilters') as QuestionFilterModel;

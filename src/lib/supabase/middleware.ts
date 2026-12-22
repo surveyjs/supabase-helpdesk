@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
 import { runtimeConfig } from '@/lib/runtime-config';
 import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
+import { isPublicTicketBrowsingEnabled, isPublicTicketPath } from '@/lib/tickets/public-browsing';
 
 const AUTH_ROUTES = ['/login', '/signup', '/forgot-password'];
 
@@ -52,7 +53,12 @@ export async function updateSession(request: NextRequest) {
     const isProtected = PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
       || pathname === '/';
 
-    if (!isPublic && isProtected) {
+    // Public Tickets and public ticket pages open without a session while the
+    // admin allows it (req 1.5, 16.10). RLS still hides private tickets.
+    const publicTicketPage = isProtected && isPublicTicketPath(pathname)
+      && await isPublicTicketBrowsingEnabled(supabase);
+
+    if (!isPublic && isProtected && !publicTicketPage) {
       const loginUrl = new URL('/login', request.url);
       const destination = ticketReturnPath(pathname);
       if (destination) loginUrl.searchParams.set('next', destination);

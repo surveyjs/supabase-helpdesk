@@ -1,5 +1,7 @@
 import { createServerClient } from '@/lib/supabase/server';
-import { requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { getUser } from '@/lib/supabase/auth';
+import { isPublicTicketBrowsingEnabled } from '@/lib/tickets/public-browsing';
 import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
 import { TicketList } from '@/components/features/tickets/TicketList';
 import { TicketListLoadError } from '@/components/features/tickets/TicketListLoadError';
@@ -15,15 +17,19 @@ export default async function PublicTicketsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const user = await requireAuth();
+  const user = await getUser();
   const supabase = await createServerClient();
+  // Visitors who are not signed in get this page only while the admin allows
+  // it (req 1.5, 16.10); the database hides everything from them otherwise.
+  if (!user && !(await isPublicTicketBrowsingEnabled(supabase))) redirect('/login');
 
   const params = await searchParams;
   const statusFilter = (params.status as string) ?? 'all';
   const search = (params.q as string) ?? '';
   const requestedPage = Math.max(1, parseInt((params.page as string) ?? '1', 10) || 1);
   const category = parseCategoryParam(params.category);
-  const followedFilter = params.followed === '1' || params.followed === '0' ? params.followed : undefined;
+  // "Followed by me" needs a signed-in user.
+  const followedFilter = user && (params.followed === '1' || params.followed === '0') ? params.followed : undefined;
   const hasSearchOrFilters = Boolean(search.trim() || category || followedFilter || statusFilter === 'active' || statusFilter === 'closed');
 
   // Tickets in a private category are never public (#142), so the Product
@@ -44,7 +50,7 @@ export default async function PublicTicketsPage({
 
   // Product (category) filter (#120)
   if (category) query = query.eq('category_id', category);
-  if (followedFilter) {
+  if (followedFilter && user) {
     query = query.eq('ticket_followers.user_id', user.id);
     query = followedFilter === '1'
       ? query.not('ticket_followers', 'is', null)
@@ -122,6 +128,7 @@ export default async function PublicTicketsPage({
           categories={categories ?? []}
           basePath="/tickets/public"
           searchParams={linkParams}
+          showFollowedFilter={!!user}
         />
       </div>
 

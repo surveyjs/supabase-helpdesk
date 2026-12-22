@@ -4,6 +4,7 @@ import { getUnreadCount } from '@/lib/actions/notifications';
 import { NotificationBell } from '@/components/features/notifications/NotificationBell';
 import { createServerClient } from '@/lib/supabase/server';
 import { getBranding } from '@/lib/branding-server';
+import { isPublicTicketBrowsingEnabled } from '@/lib/tickets/public-browsing';
 import { MobileMenu } from './MobileMenu';
 import { TopNavLinks } from './TopNavLinks';
 import { UserMenu } from './UserMenu';
@@ -32,6 +33,10 @@ export default async function NavBar() {
   // Regular users see "My Tickets" in top nav; agents/admins get it in the user menu instead
   if (user && !isAgent) {
     navLinks.push({ href: '/tickets', label: 'My Tickets' });
+    navLinks.push({ href: '/tickets/public', label: 'Public Tickets' });
+  }
+  // Visitors who aren't signed in browse public tickets when the admin allows it (req 1.5, 16.10).
+  if (!user && await isPublicTicketBrowsingEnabled(supabase)) {
     navLinks.push({ href: '/tickets/public', label: 'Public Tickets' });
   }
   if (isAgent) {

@@ -22,17 +22,21 @@ export async function GET(
   const supabase = await createServerClient();
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return new NextResponse('Unauthorized', { status: 401 });
 
   // RLS on `attachments` decides visibility (post visibility, orphan ownership,
-  // and soft-deleted rows for agents only).
+  // and soft-deleted rows for agents only). Visitors who are not signed in see
+  // the files of public posts while public ticket access is on (migration 017).
   const { data: attachment } = await supabase
     .from('attachments')
     .select('id, storage_path, legacy_blob_id, deleted_at')
     .eq('id', id)
     .single();
 
-  if (!attachment) return new NextResponse('Not found', { status: 404 });
+  if (!attachment) {
+    return user
+      ? new NextResponse('Not found', { status: 404 })
+      : new NextResponse('Unauthorized', { status: 401 });
+  }
   // A deleted file stays gone from post bodies, agents included; only the
   // explicit download link in the Logs tab (?deleted=1) serves it (#119).
   if (attachment.deleted_at && new URL(req.url).searchParams.get('deleted') !== '1') {

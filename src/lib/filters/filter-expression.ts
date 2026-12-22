@@ -1,15 +1,17 @@
-import { ArrayOperand, BinaryOperand, Const, ConditionsParser, Variable, type Operand } from 'survey-core';
+import { toFilterTree, type FilterTreeNode } from 'survey-core';
 
 /**
- * Workaround for the SurveyJS Filter control (survey-core 3.4.0): when a
- * filter expression joins conditions with "or", the control treats it as a
- * raw expression and getFieldCondition() returns nothing for any field, so
- * the dashboard would drop the whole filter and list every ticket (#148).
+ * Reads a raw expression of the SurveyJS Filter control. When a filter
+ * expression joins conditions with "or", the control treats it as raw and
+ * getFieldCondition() returns nothing for any field, so the dashboard would
+ * drop the whole filter and list every ticket (#148). SurveyJS exposes the
+ * parsed expression through toFilterTree() for this case
+ * (surveyjs/survey-library#12604).
  *
- * This reads the expression itself. It accepts conditions joined with "and",
- * where each one is either a single comparison of a field with a value, or an
- * "or" group of `=` / `anyof` comparisons on the same field, which becomes
- * `anyof` of all their values:
+ * This accepts conditions joined with "and", where each one is either a
+ * single comparison of a field with a value, or an "or" group of `=` /
+ * `anyof` comparisons on the same field, which becomes `anyof` of all their
+ * values:
  *
  *   {status} anyof ['open'] and ({type} = 'issue' or {type} = 'question')
  *   → { status: ['open'], type: ['issue', 'question'] }
@@ -23,10 +25,11 @@ export function rawFilterExpressionValues(
   fields: ReadonlyArray<{ name: string; operators: readonly string[] }>,
 ): Record<string, unknown> | null {
   if (!expression.trim()) return {};
-  let root: Operand | null;
+  let root: FilterTreeNode | null;
   try {
-    root = new ConditionsParser().parseExpression(expression);
+    root = toFilterTree(expression);
   } catch {
+    // toFilterTree() throws for an expression it cannot express as a tree.
     return null;
   }
   if (!root) return null;
@@ -45,15 +48,14 @@ export function rawFilterExpressionValues(
 
 type FieldCondition = { field: string; value: unknown };
 
-function flatten(operand: Operand, conjunction: 'and' | 'or'): Operand[] {
-  if (operand instanceof BinaryOperand && operand.isConjunction && operand.conjunction === conjunction) {
-    return [...flatten(operand.leftOperand, conjunction), ...flatten(operand.rightOperand, conjunction)];
-  }
-  return [operand];
+function flatten(node: FilterTreeNode, group: 'and' | 'or'): FilterTreeNode[] {
+  if (group === 'and' && 'and' in node) return node.and.flatMap((child) => flatten(child, group));
+  if (group === 'or' && 'or' in node) return node.or.flatMap((child) => flatten(child, group));
+  return [node];
 }
 
 /** One comparison, or an "or" group of comparisons on one field. */
-function termCondition(term: Operand): FieldCondition | null {
+function termCondition(term: FilterTreeNode): FieldCondition | null {
   const alternatives = flatten(term, 'or');
   // The operators the dashboard's filter fields offer.
   if (alternatives.length === 1) return comparison(term, ['equal', 'anyof', 'contains']);
@@ -71,21 +73,7 @@ function termCondition(term: Operand): FieldCondition | null {
   return field === null ? null : { field, value: anyOf };
 }
 
-function comparison(operand: Operand, operators: string[]): FieldCondition | null {
-  if (!(operand instanceof BinaryOperand) || operand.isConjunction || operand.isArithmetic) return null;
-  if (!operators.includes(operand.operator)) return null;
-  const left = operand.leftOperand as Operand | undefined;
-  const right = operand.rightOperand as Operand | undefined;
-  if (!(left instanceof Variable) || !right) return null;
-  const value = constantValue(right);
-  return value === undefined ? null : { field: left.variable, value };
-}
-
-function constantValue(operand: Operand): unknown {
-  if (operand instanceof ArrayOperand) {
-    const items = operand.values.map(constantValue);
-    return items.includes(undefined) ? undefined : items;
-  }
-  if (operand instanceof Variable || !(operand instanceof Const)) return undefined;
-  return operand.correctValue;
+function comparison(node: FilterTreeNode, operators: string[]): FieldCondition | null {
+  if (!('field' in node) || !operators.includes(node.op) || node.value === undefined) return null;
+  return { field: node.field, value: node.value };
 }

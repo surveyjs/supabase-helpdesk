@@ -391,6 +391,12 @@ describe('Notification templates', () => {
   it('admin can update a notification template', async () => {
     const adminClient = await clientForUser('admin7@test.com');
 
+    const { data: original } = await adminClient
+      .from('notification_templates')
+      .select('subject, body, is_customized')
+      .eq('event_type', 'new_post')
+      .single();
+
     const { error } = await adminClient
       .from('notification_templates')
       .update({ subject: 'Custom subject', body: 'Custom body', is_customized: true })
@@ -407,14 +413,10 @@ describe('Notification templates', () => {
     expect(data!.subject).toBe('Custom subject');
     expect(data!.is_customized).toBe(true);
 
-    // Restore default
+    // Restore the template as it was
     await adminClient
       .from('notification_templates')
-      .update({
-        subject: 'New reply on your ticket',
-        body: 'There is a new reply on your ticket "{{ticketTitle}}".',
-        is_customized: false,
-      })
+      .update(original!)
       .eq('event_type', 'new_post');
   });
 

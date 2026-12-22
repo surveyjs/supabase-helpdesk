@@ -5,8 +5,16 @@ import { sendEmail } from '@/lib/email/send';
 import { runtimeConfig } from '@/lib/runtime-config';
 
 /**
+ * A survey that could not go out within this many days of its time is dropped
+ * (marked cancelled) instead of sent: while SMTP is off, sends fail and
+ * surveys pile up, and switching email on must not mail every customer whose
+ * ticket closed in the meantime.
+ */
+export const CSAT_SEND_WINDOW_DAYS = 7;
+
+/**
  * Process all pending CSAT survey emails that are due.
- * Called from the cron job processing path.
+ * Called every minute by /api/cron/notifications.
  */
 export async function processPendingCsatSurveys(): Promise<void> {
   const supabase = createServiceRoleClient();
@@ -20,6 +28,15 @@ export async function processPendingCsatSurveys(): Promise<void> {
 
   if (!enabledSetting || enabledSetting.value !== 'true') return;
 
+  // Drop surveys that are too late to send
+  const sendWindowStart = new Date(Date.now() - CSAT_SEND_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await supabase
+    .from('csat_survey_schedule')
+    .update({ is_cancelled: true })
+    .eq('is_sent', false)
+    .eq('is_cancelled', false)
+    .lt('scheduled_at', sendWindowStart);
+
   // Get pending surveys
   const { data: pending } = await supabase
     .from('csat_survey_schedule')
@@ -27,6 +44,7 @@ export async function processPendingCsatSurveys(): Promise<void> {
     .eq('is_sent', false)
     .eq('is_cancelled', false)
     .lte('scheduled_at', new Date().toISOString())
+    .order('scheduled_at')
     .limit(50);
 
   if (!pending || pending.length === 0) return;

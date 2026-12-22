@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { sendEmail } from '@/lib/email/send';
-import { renderTemplate } from '@/lib/email/templates';
+import { appUrl, renderTemplate } from '@/lib/email/templates';
+import { processPendingCsatSurveys } from '@/lib/email/csat';
 
 type NotificationPrefs = Record<string, { email?: boolean; in_app?: boolean }>;
 
@@ -43,9 +44,10 @@ async function shouldSendEmail(
 }
 
 /**
- * Cron endpoint: process the notification coalescing queue.
- * Called every minute by pg_cron or equivalent scheduler.
- * Secured by service role key check.
+ * Cron endpoint, called every minute by the image's `scheduler` command
+ * (src/lib/deploy/scheduler.mjs). Sends the email that waits for a time:
+ * due entries of the notification coalescing queue, then due CSAT surveys.
+ * Secured by CRON_SECRET.
  */
 export async function POST(request: Request) {
   // Verify authorization via a dedicated cron secret (not the service role key).
@@ -58,6 +60,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  const processed = await processCoalescingQueue();
+
+  try {
+    await processPendingCsatSurveys();
+  } catch (err) {
+    console.error('[cron/notifications] CSAT surveys failed:', err);
+  }
+
+  return NextResponse.json({ processed });
+}
+
+/** Send the due coalescing-queue entries. Returns how many were sent. */
+async function processCoalescingQueue(): Promise<number> {
   const supabase = createServiceRoleClient();
 
   // Fetch entries ready to send
@@ -68,7 +83,7 @@ export async function POST(request: Request) {
     .order('send_after');
 
   if (error || !entries || entries.length === 0) {
-    return NextResponse.json({ processed: 0 });
+    return 0;
   }
 
   let processed = 0;
@@ -137,7 +152,7 @@ export async function POST(request: Request) {
         const placeholders = {
           ticketTitle: firstPlaceholders.ticketTitle ?? '',
           ticketId: firstPlaceholders.ticketId ?? String(entry.ticket_id),
-          ticketUrl: firstPlaceholders.ticketUrl ?? `/tickets/${entry.ticket_id}/redirect`,
+          ticketUrl: firstPlaceholders.ticketUrl ?? appUrl(`/tickets/${entry.ticket_id}/redirect`),
           changeList,
           agentName: firstPlaceholders.agentName ?? 'Agent',
           ownerName: firstPlaceholders.ownerName ?? '',
@@ -163,7 +178,7 @@ export async function POST(request: Request) {
     }
   }
 
-  return NextResponse.json({ processed });
+  return processed;
 }
 
 /**

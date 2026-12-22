@@ -8,11 +8,15 @@ import type { InboundEmailPayload } from '@/lib/actions/inbound-email';
  * Supports a generic payload format. Provider-specific adapters can be added
  * by extending the parsePayload function.
  *
- * Authentication failures are surfaced to the caller: 401 when the bearer token
- * is missing/invalid, and 503 when no webhook secret is configured at all (so a
- * misconfiguration is noticed rather than silently accepting forged mail). Once
- * authenticated, the handler returns 200 OK even for expected payload-level
- * rejections (e.g. missing sender) to prevent the email provider from retrying.
+ * Responses tell the provider whether to deliver the message again:
+ * - 401 when the bearer token is missing/invalid, and 503 when no webhook
+ *   secret is configured at all (so a misconfiguration is noticed rather than
+ *   silently accepting forged mail);
+ * - 400 when the body cannot be parsed (a retry would fail the same way);
+ * - 500 when processing failed, so the provider retries: the Message-ID claim
+ *   was released, so the retry is processed rather than skipped as a duplicate;
+ * - 200 for everything else, including expected rejections (missing sender,
+ *   unknown sender, no access), which must not be retried.
  */
 export async function POST(request: Request) {
   try {
@@ -42,13 +46,16 @@ export async function POST(request: Request) {
     const contentType = request.headers.get('Content-Type') ?? '';
     let payload: InboundEmailPayload;
 
-    if (contentType.includes('application/json')) {
-      payload = await parseJsonPayload(request);
-    } else if (contentType.includes('multipart/form-data')) {
-      payload = await parseMultipartPayload(request);
-    } else {
-      // Default: try JSON
-      payload = await parseJsonPayload(request);
+    try {
+      if (contentType.includes('multipart/form-data')) {
+        payload = await parseMultipartPayload(request);
+      } else {
+        // application/json, and the default
+        payload = await parseJsonPayload(request);
+      }
+    } catch (err) {
+      console.error('[inbound-email-webhook] Unreadable payload:', err);
+      return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
     }
 
     if (!payload.from) {
@@ -58,13 +65,15 @@ export async function POST(request: Request) {
     // -----------------------------------------------------------
     // Process the email
     // -----------------------------------------------------------
-    await processInboundEmail(payload);
+    const result = await processInboundEmail(payload);
+    if (!result.success) {
+      return NextResponse.json({ error: result.error ?? 'Processing failed' }, { status: 500 });
+    }
 
     return NextResponse.json({ received: true }, { status: 200 });
   } catch (err) {
     console.error('[inbound-email-webhook] Error processing request:', err);
-    // Return 200 even on errors to prevent retries
-    return NextResponse.json({ received: true }, { status: 200 });
+    return NextResponse.json({ error: 'Processing failed' }, { status: 500 });
   }
 }
 

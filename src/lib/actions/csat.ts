@@ -88,6 +88,7 @@ export async function submitCsatRating(
       ticketTitle: ticket.title,
       rating: String(rating),
       authorName,
+      userName: authorName, // the csat_submitted template's name for the customer
       comment: comment?.trim() || '(no comment)',
     }).catch((err) => console.error('[notify]', err));
   }

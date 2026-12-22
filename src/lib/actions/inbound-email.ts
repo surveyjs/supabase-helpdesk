@@ -262,21 +262,20 @@ async function handleInboundAttachments(
 // Main Processing Action
 // ============================================================
 
+/**
+ * Process one inbound email. `success: false` means it was not processed and
+ * should be delivered again (the webhook answers 500 so the provider retries);
+ * every outcome that must not be retried (disabled, unknown sender, no access,
+ * auto-reply sent, duplicate delivery) is `success: true`.
+ */
 export async function processInboundEmail(
   payload: InboundEmailPayload,
 ): Promise<{ success: boolean; error?: string }> {
+  const supabase = createServiceRoleClient();
+  const messageId = payload.messageId?.trim() || null;
+  let claimed = false;
+
   try {
-    const supabase = createServiceRoleClient();
-
-    const senderEmail = payload.from.toLowerCase().trim();
-    const subject = payload.subject?.trim() ?? '(no subject)';
-    let body = payload.text ?? '';
-
-    // If only HTML is available, strip tags
-    if (!body && payload.html) {
-      body = stripHtmlTags(payload.html);
-    }
-
     // -----------------------------------------------------------
     // Check inbound email enabled
     // -----------------------------------------------------------
@@ -291,104 +290,133 @@ export async function processInboundEmail(
     }
 
     // -----------------------------------------------------------
-    // Idempotency check via Message-ID
+    // Idempotency: claim the Message-ID. The primary key makes a second
+    // delivery of the same message (a retry, or a concurrent copy) stop here.
     // -----------------------------------------------------------
-    if (payload.messageId) {
-      const { count } = await supabase
-        .from('auto_reply_log')
-        .select('id', { count: 'exact', head: true })
-        .eq('recipient_email', `msgid:${payload.messageId}`);
+    if (messageId) {
+      const { error: claimError } = await supabase
+        .from('inbound_email_messages')
+        .insert({ message_id: messageId });
 
-      if (count && count > 0) {
-        return { success: true }; // Already processed
+      if (claimError) {
+        if (claimError.code === '23505') return { success: true }; // Already processed
+        throw claimError;
       }
-
-      // Log the message ID to prevent reprocessing
-      await supabase.from('auto_reply_log').insert({
-        recipient_email: `msgid:${payload.messageId}`,
-        reply_type: 'unknown_sender', // Reuse the type; this is just for idempotency
-      });
+      claimed = true;
     }
 
-    // -----------------------------------------------------------
-    // Step 1: Identify sender
-    // -----------------------------------------------------------
-    const { data: senderProfile } = await supabase
-      .from('profiles')
-      .select('id, role, is_blocked, display_name, email')
-      .ilike('email', senderEmail)
-      .single();
-
-    if (!senderProfile) {
-      // Unknown sender
-      const appUrl = runtimeConfig().appUrl;
-      await sendAutoReply(
-        senderEmail,
-        'auto_reply_unknown_sender',
-        { registrationUrl: `${appUrl}/auth/signup` },
-        'unknown_sender',
-      );
-      return { success: true };
-    }
-
-    // -----------------------------------------------------------
-    // Step 2: Check blocked status
-    // -----------------------------------------------------------
-    if (senderProfile.is_blocked) {
-      await sendAutoReply(
-        senderEmail,
-        'auto_reply_blocked_user',
-        {},
-        'blocked_user',
-      );
-      return { success: true };
-    }
-
-    // -----------------------------------------------------------
-    // Step 3: Strip email signature
-    // -----------------------------------------------------------
-    const strippedBody = stripEmailSignature(body);
-
-    // If result is empty AND original was also empty → discard
-    if (!strippedBody.trim() && !body.trim()) {
-      return { success: true };
-    }
-
-    const isAgent = senderProfile.role === 'agent' || senderProfile.role === 'admin';
-
-    // -----------------------------------------------------------
-    // Step 4: Determine if reply or new ticket
-    // -----------------------------------------------------------
-    const ticketId = extractTicketIdFromSubject(subject);
-
-    if (ticketId !== null) {
-      // -----------------------------------------------------------
-      // Step 5: Process as reply
-      // -----------------------------------------------------------
-      return await processAsReply(
-        supabase,
-        ticketId,
-        senderProfile,
-        isAgent,
-        strippedBody,
-        payload.attachments ?? [],
-      );
-    } else {
-      // -----------------------------------------------------------
-      // Step 6: Process as new ticket
-      // -----------------------------------------------------------
-      return await processAsNewTicket(
-        supabase,
-        senderProfile,
-        isAgent,
-        subject,
-        strippedBody,
-        payload.attachments ?? [],
-      );
-    }
+    const result = await handleInboundEmail(supabase, payload);
+    if (!result.success) await releaseMessageId(supabase, messageId, claimed);
+    return result;
   } catch (err) {
     console.error('[inbound-email] Processing error:', err);
+    await releaseMessageId(supabase, messageId, claimed);
     return { success: false, error: 'Internal processing error' };
+  }
+}
+
+/** Forget a claimed Message-ID, so that the provider's retry is processed. */
+async function releaseMessageId(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  messageId: string | null,
+  claimed: boolean,
+): Promise<void> {
+  if (!messageId || !claimed) return;
+  const { error } = await supabase
+    .from('inbound_email_messages')
+    .delete()
+    .eq('message_id', messageId);
+  if (error) console.error('[inbound-email] Failed to release Message-ID:', messageId, error);
+}
+
+async function handleInboundEmail(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  payload: InboundEmailPayload,
+): Promise<{ success: boolean; error?: string }> {
+  const senderEmail = payload.from.toLowerCase().trim();
+  const subject = payload.subject?.trim() ?? '(no subject)';
+  let body = payload.text ?? '';
+
+  // If only HTML is available, strip tags
+  if (!body && payload.html) {
+    body = stripHtmlTags(payload.html);
+  }
+
+  // -----------------------------------------------------------
+  // Step 1: Identify sender
+  // -----------------------------------------------------------
+  const { data: senderProfile } = await supabase
+    .from('profiles')
+    .select('id, role, is_blocked, display_name, email')
+    .ilike('email', senderEmail)
+    .single();
+
+  if (!senderProfile) {
+    // Unknown sender
+    const appUrl = runtimeConfig().appUrl;
+    await sendAutoReply(
+      senderEmail,
+      'auto_reply_unknown_sender',
+      { registrationUrl: `${appUrl}/auth/signup` },
+      'unknown_sender',
+    );
+    return { success: true };
+  }
+
+  // -----------------------------------------------------------
+  // Step 2: Check blocked status
+  // -----------------------------------------------------------
+  if (senderProfile.is_blocked) {
+    await sendAutoReply(
+      senderEmail,
+      'auto_reply_blocked_user',
+      {},
+      'blocked_user',
+    );
+    return { success: true };
+  }
+
+  // -----------------------------------------------------------
+  // Step 3: Strip email signature
+  // -----------------------------------------------------------
+  const strippedBody = stripEmailSignature(body);
+
+  // If result is empty AND original was also empty → discard
+  if (!strippedBody.trim() && !body.trim()) {
+    return { success: true };
+  }
+
+  const isAgent = senderProfile.role === 'agent' || senderProfile.role === 'admin';
+
+  // -----------------------------------------------------------
+  // Step 4: Determine if reply or new ticket
+  // -----------------------------------------------------------
+  const ticketId = extractTicketIdFromSubject(subject);
+
+  if (ticketId !== null) {
+    // -----------------------------------------------------------
+    // Step 5: Process as reply
+    // -----------------------------------------------------------
+    return await processAsReply(
+      supabase,
+      ticketId,
+      senderProfile,
+      isAgent,
+      strippedBody,
+      payload.attachments ?? [],
+    );
+  } else {
+    // -----------------------------------------------------------
+    // Step 6: Process as new ticket
+    // -----------------------------------------------------------
+    return await processAsNewTicket(
+      supabase,
+      senderProfile,
+      isAgent,
+      subject,
+      strippedBody,
+      payload.attachments ?? [],
+    );
   }
 }
 

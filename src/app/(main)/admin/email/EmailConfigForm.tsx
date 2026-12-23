@@ -10,7 +10,6 @@ type EmailConfig = {
   smtp_host: string;
   smtp_port: number;
   smtp_username: string;
-  smtp_password: string;
   sender_email: string;
   sender_name: string;
   is_verified: boolean;

@@ -27,7 +27,6 @@ export default async function AdminEmailPage() {
           smtp_host: config.smtp_host,
           smtp_port: config.smtp_port,
           smtp_username: config.smtp_username,
-          smtp_password: config.smtp_password,
           sender_email: config.sender_email,
           sender_name: config.sender_name,
           is_verified: config.is_verified,

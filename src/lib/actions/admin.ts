@@ -1254,14 +1254,21 @@ export async function updateEmailConfig(formData: FormData): Promise<{ message?:
   const serviceClient = createServiceRoleClient();
   const { data: existing } = await serviceClient
     .from('email_config')
-    .select('id, smtp_password')
+    .select('id')
     .limit(1)
     .single();
 
   if (!existing) return { message: 'Email config not found.' };
 
-  // Only overwrite password if a new one was provided
-  const effectivePassword = smtpPassword || existing.smtp_password;
+  // The password lives in Vault; only overwrite it if a new one was provided
+  if (smtpPassword) {
+    try {
+      const { setSecret } = await import('@/lib/email/settings');
+      await setSecret('smtp_password', smtpPassword);
+    } catch {
+      return { message: 'Failed to save email config.' };
+    }
+  }
 
   const { error } = await serviceClient
     .from('email_config')
@@ -1269,7 +1276,7 @@ export async function updateEmailConfig(formData: FormData): Promise<{ message?:
       smtp_host: smtpHost,
       smtp_port: smtpPort,
       smtp_username: smtpUsername,
-      smtp_password: effectivePassword,
+      smtp_password: '',
       sender_email: senderEmail,
       sender_name: senderName,
       is_verified: false,
@@ -1305,12 +1312,12 @@ export async function sendTestEmail(): Promise<{ message?: string; success?: boo
     return { message: 'SMTP not configured. Save your settings first.', success: false };
   }
 
-  const { sendTestEmailRaw } = await import('@/lib/email/send');
+  const { sendTestEmailRaw, resolveSmtpPassword } = await import('@/lib/email/send');
   const result = await sendTestEmailRaw({
     smtp_host: config.smtp_host,
     smtp_port: config.smtp_port,
     smtp_username: config.smtp_username,
-    smtp_password: config.smtp_password,
+    smtp_password: await resolveSmtpPassword(config.smtp_password),
     sender_email: config.sender_email,
     sender_name: config.sender_name,
   }, user.email ?? '');

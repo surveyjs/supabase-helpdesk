@@ -14,7 +14,10 @@ export interface MailboxStateStore {
   /** Stores the mailbox and its start choice; clears uidValidity/nextUid. */
   setStart(fingerprint: string, startMode: 'now' | 'since', startSince: string | null): Promise<void>;
   setPosition(uidValidity: number, nextUid: number): Promise<void>;
-  /** ok → also lastSuccessAt; an error keeps the previous lastSuccessAt. */
+  /**
+   * ok → also lastSuccessAt; a failed check keeps the previous lastSuccessAt.
+   * `error` is stored as lastError either way (an ok run may carry a warning).
+   */
   recordCheck(r: { at: Date; ok: boolean; error: string | null; newCount: number }): Promise<void>;
   /** uid → attempts */
   failures(uidValidity: number): Promise<Map<number, number>>;
@@ -86,7 +89,7 @@ export function supabaseMailboxStore(client: SupabaseClient = createServiceRoleC
     async recordCheck(r) {
       await updateState('check', {
         last_check_at: r.at.toISOString(),
-        last_error: r.ok ? null : r.error,
+        last_error: r.error,
         last_new_count: r.newCount,
         ...(r.ok ? { last_success_at: r.at.toISOString() } : {}),
       });

@@ -62,6 +62,13 @@ describe('supabaseMailboxStore (042)', () => {
     expect(s.lastSuccessAt?.toISOString()).toBe(ok.toISOString());
     expect(s).toMatchObject({ lastError: 'Authentication failed', lastNewCount: 0 });
 
+    // An ok run may carry a warning: it is stored and last_success_at still moves.
+    const warned = new Date('2026-12-22T10:00:00.000Z');
+    await store.recordCheck({ at: warned, ok: true, error: 'renumbered', newCount: 2 });
+    s = await store.read();
+    expect(s.lastSuccessAt?.toISOString()).toBe(warned.toISOString());
+    expect(s.lastError).toBe('renumbered');
+
     await store.recordCheck({ at: ok, ok: true, error: null, newCount: 1 });
     expect((await store.read()).lastError).toBeNull();
   });

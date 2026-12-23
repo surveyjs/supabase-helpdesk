@@ -63,6 +63,17 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 /** Thrown inside the run when the settings changed under it; ends the run without recording. */
 class SettingsChanged extends Error {}
 
+const CONNECTION_CODES = new Set([
+  'NoConnection', 'EConnectionClosed', 'ETIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE',
+]);
+
+/** imapflow rejects with these when the connection is gone; anything else is about the message. */
+function isConnectionError(err: unknown): boolean {
+  const code = (err as { code?: unknown })?.code;
+  if (typeof code === 'string' && CONNECTION_CODES.has(code)) return true;
+  return /connection|socket/i.test(message(err));
+}
+
 /**
  * One mailbox check: lease, position, then up to MAX_PER_RUN messages in UID order.
  * Each message is processed first and filed (moved) after, so a crash in between
@@ -112,6 +123,7 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
 
     // --- Read position ---
     let nextUid: number;
+    let warning: string | null = null;
     const startSince = async (since: Date) => {
       const uids = await mailbox.searchUids({ since });
       const next = uids.length > 0 ? uids.reduce((a, b) => Math.min(a, b)) : uidNext;
@@ -132,6 +144,7 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
         `re-reading mail since ${since.toISOString()}`,
       );
       nextUid = await startSince(since);
+      warning = `The server renumbered the mailbox (UIDVALIDITY changed); re-reading mail since ${since.toISOString().slice(0, 10)}.`;
     } else {
       nextUid = state.nextUid;
     }
@@ -149,19 +162,45 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
 
     const own = candidates.length > 0 ? await deps.ownAddresses() : [];
 
+    /** A message that could not be handled: retried next run, moved to Skipped at MAX_ATTEMPTS. */
+    const messageFailed = async (uid: number, error: string) => {
+      failed++;
+      const attempts = await store.recordFailure(uidValidity, uid, error);
+      if (attempts >= MAX_ATTEMPTS) {
+        console.warn(`[inbound-mail] UID ${uid} failed ${attempts} times (${error}); moving it to ${imap.skippedFolder}`);
+        await mailbox.moveTo(uid, imap.skippedFolder);
+        await store.clearFailure(uidValidity, uid);
+      }
+    };
+    const advance = async (uid: number) => {
+      if (uid + 1 > nextUid) {
+        nextUid = uid + 1;
+        await store.setPosition(uidValidity, nextUid);
+      }
+    };
+
     for (const uid of candidates) {
       if (deps.now().getTime() - startedAt >= RUN_BUDGET_MS) break;
 
-      const src = await mailbox.fetchSource(uid);
-      const parsed = await deps.parse(src);
-      const payload = toPayload(parsed, { fallbackMessageId: fallbackMessageId(uidValidity, uid) });
+      // Fetch, parse and classify. A failure here is about this message (one broken
+      // message must not block the rest) unless the connection itself is gone.
+      let payload: InboundEmailPayload | null;
       let verdict: Classification = { action: 'skip', reason: 'no_sender' };
-      if (payload) {
-        const headers = headerView(parsed);
-        verdict = classifyInbound(
-          { headers, from: payload.from, contentType: first(headers.get('content-type')) },
-          { ownAddresses: own },
-        );
+      try {
+        const parsed = await deps.parse(await mailbox.fetchSource(uid));
+        payload = toPayload(parsed, { fallbackMessageId: fallbackMessageId(uidValidity, uid) });
+        if (payload) {
+          const headers = headerView(parsed);
+          verdict = classifyInbound(
+            { headers, from: payload.from, contentType: first(headers.get('content-type')) },
+            { ownAddresses: own },
+          );
+        }
+      } catch (err) {
+        if (isConnectionError(err)) throw err;
+        await messageFailed(uid, message(err));
+        await advance(uid);
+        continue;
       }
 
       if (verdict.action === 'skip') {
@@ -184,25 +223,14 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
           if (failing.has(uid)) await store.clearFailure(uidValidity, uid);
           processed++;
         } else {
-          failed++;
-          const attempts = await store.recordFailure(uidValidity, uid, result.error || 'Processing failed');
-          if (attempts >= MAX_ATTEMPTS) {
-            console.warn(
-              `[inbound-mail] UID ${uid} failed ${attempts} times (${result.error ?? 'unknown error'}); moving it to ${imap.skippedFolder}`,
-            );
-            await mailbox.moveTo(uid, imap.skippedFolder);
-            await store.clearFailure(uidValidity, uid);
-          }
+          await messageFailed(uid, result.error || 'Processing failed');
         }
       }
 
-      if (uid + 1 > nextUid) {
-        nextUid = uid + 1;
-        await store.setPosition(uidValidity, nextUid);
-      }
+      await advance(uid);
     }
 
-    await store.recordCheck({ at: deps.now(), ok: true, error: null, newCount: processed });
+    await store.recordCheck({ at: deps.now(), ok: true, error: warning, newCount: processed });
     return { status: 'ok', baselined: false, processed, skipped, failed };
   } catch (err) {
     if (err instanceof SettingsChanged) return { status: 'skipped', reason: 'changed' };

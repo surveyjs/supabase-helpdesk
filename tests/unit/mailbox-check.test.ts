@@ -318,7 +318,61 @@ describe('runMailboxCheck', () => {
     expect(t.client.searchUids).toHaveBeenCalledWith({ since: new Date('2026-12-19T12:00:00Z') });
     expect(t.payloads.map((p) => p.messageId)).toEqual(['<m2@example.org>', '<m3@example.org>']);
     expect(t.inbox()).toEqual([1]);
-    expect(t.store.state).toMatchObject({ uidValidity: 2, nextUid: 4 });
+    expect(t.store.state).toMatchObject({
+      uidValidity: 2, nextUid: 4, lastNewCount: 2,
+      lastError: 'The server renumbered the mailbox (UIDVALIDITY changed); re-reading mail since 2026-12-19.',
+    });
+    expect(t.store.state.lastSuccessAt).toEqual(T0);
+
+    // The next ordinary run clears the warning.
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', processed: 0 });
+    expect(t.store.state.lastError).toBeNull();
+  });
+
+  it('a message whose source fails to parse is retried and goes to Skipped after 3 attempts', async () => {
+    const t = setup();
+    t.add(1, 'BROKEN');
+    t.deps.parse = async (src: Buffer) => {
+      if (src.toString() === 'BROKEN') throw new Error('Unparseable message');
+      return simpleParser(src);
+    };
+    for (let run = 1; run <= 2; run++) {
+      expect(await runMailboxCheck('manual', t.deps)).toEqual({
+        status: 'ok', baselined: false, processed: 0, skipped: 0, failed: 1,
+      });
+      expect(t.inbox()).toEqual([1]);
+      expect(t.store.failureRows.get('1:1')).toBe(run);
+      expect(t.store.state.nextUid).toBe(2);
+      expect(t.store.state.lastError).toBeNull();
+    }
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', failed: 1 });
+    expect(t.inbox()).toEqual([]);
+    expect(t.box.folders[SKIPPED]).toEqual([1]);
+    expect(t.store.failureRows.size).toBe(0);
+    expect(t.process).not.toHaveBeenCalled();
+  });
+
+  it('a parse failure does not stop later messages in the same run', async () => {
+    const t = setup();
+    t.add(1, 'BROKEN'); t.add(2); t.add(3);
+    t.deps.parse = async (src: Buffer) => {
+      if (src.toString() === 'BROKEN') throw new Error('Unparseable message');
+      return simpleParser(src);
+    };
+    // A fetch that fails for one message (not a connection problem) is a message failure too.
+    const realFetch = t.client.fetchSource;
+    t.client.fetchSource = vi.fn(async (uid: number) => {
+      if (uid === 2) throw new Error('Message UID 2 not found');
+      return realFetch(uid);
+    });
+    expect(await runMailboxCheck('manual', t.deps)).toEqual({
+      status: 'ok', baselined: false, processed: 1, skipped: 0, failed: 2,
+    });
+    expect(t.box.folders[PROCESSED]).toEqual([3]);
+    expect(t.inbox()).toEqual([1, 2]);
+    expect(t.store.failureRows.get('1:1')).toBe(1);
+    expect(t.store.failureRows.get('1:2')).toBe(1);
+    expect(t.store.state.nextUid).toBe(4);
   });
 
   it('crash between process and move does not double-process', async () => {

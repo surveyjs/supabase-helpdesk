@@ -40,7 +40,7 @@ export function memoryMailboxStore(init: Partial<MailboxState> = {}): MemoryMail
       store.state = {
         ...store.state,
         lastCheckAt: r.at,
-        lastError: r.ok ? null : r.error,
+        lastError: r.error,
         lastNewCount: r.newCount,
         ...(r.ok ? { lastSuccessAt: r.at } : {}),
       };

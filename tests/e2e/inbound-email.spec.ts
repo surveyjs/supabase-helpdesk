@@ -39,6 +39,7 @@ const INCOMING_KEYS = [
   'inbound_email_mode', 'inbound_email_reply_to_address',
   'imap_host', 'imap_port', 'imap_tls', 'imap_username', 'imap_folder',
   'imap_processed_folder', 'imap_skipped_folder', 'imap_fetch_mode', 'imap_poll_seconds',
+  'imap_authserv_id',
 ] as const;
 
 const STATE_COLUMNS =
@@ -126,6 +127,7 @@ const DEFAULT_INCOMING: Settings = {
   imap_skipped_folder: 'HelpDesk/Skipped',
   imap_fetch_mode: 'poll',
   imap_poll_seconds: '60',
+  imap_authserv_id: '',
 };
 
 const EMPTY_STATE: MailboxState = {
@@ -200,7 +202,12 @@ test.describe('Admin › Email: incoming mail', () => {
 
     await expect(page.getByRole('button', { name: 'Test connection' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check now' })).toBeVisible();
-    await expect(page.getByTestId('mailbox-status')).toHaveText('Not checked yet');
+    const status = page.getByTestId('mailbox-status');
+    await expect(status).toContainText('Not checked yet');
+    // Saved as IMAP without a stored start point (I3), and no trusted Authentication-Results server (R11).
+    await expect(status).toContainText('Choose where to start reading: save the incoming mail settings again.');
+    await expect(status).toContainText('Staff senders are verified by the topmost Authentication-Results header');
+    await expect(form.getByRole('textbox', { name: 'Trusted Authentication-Results server' })).toHaveValue('');
 
     // Check now runs a real check: with incoming mail saved as off it refuses without connecting.
     await setIncoming();

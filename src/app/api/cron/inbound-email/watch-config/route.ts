@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getIncomingMailSettings, getSecret, mailboxFingerprint } from '@/lib/email/settings';
-import { isCronAuthorized } from '../route';
+import { isCronAuthorized } from '@/lib/cron-auth';
 
 export const runtime = 'nodejs';
 

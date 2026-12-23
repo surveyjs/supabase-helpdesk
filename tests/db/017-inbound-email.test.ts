@@ -198,16 +198,16 @@ describe('auto_reply_log table', () => {
 // ============================================================
 
 describe('inbound email settings', () => {
-  it('inbound_email_enabled exists in app_settings', async () => {
+  it('inbound_email_mode exists in app_settings', async () => {
     const { data, error } = await svc
       .from('app_settings')
       .select('key, value')
-      .eq('key', 'inbound_email_enabled')
+      .eq('key', 'inbound_email_mode')
       .single();
 
     expect(error).toBeNull();
     expect(data).toBeTruthy();
-    expect(data!.key).toBe('inbound_email_enabled');
+    expect(data!.key).toBe('inbound_email_mode');
   });
 
   it('inbound_email_reply_to_address exists in app_settings', async () => {
@@ -225,11 +225,14 @@ describe('inbound email settings', () => {
   it('admin can update inbound email settings', async () => {
     const adminClient = await clientForUser('ie-admin@test.local');
 
-    // Update enabled
+    const { data: orig } = await svc.from('app_settings').select('value').eq('key', 'inbound_email_mode').single();
+    const originalMode = orig!.value;
+
+    // Update mode
     const { error: e1 } = await adminClient
       .from('app_settings')
-      .update({ value: 'true' })
-      .eq('key', 'inbound_email_enabled');
+      .update({ value: 'webhook' })
+      .eq('key', 'inbound_email_mode');
 
     expect(e1).toBeNull();
 
@@ -245,13 +248,13 @@ describe('inbound email settings', () => {
     const { data: enabled } = await adminClient
       .from('app_settings')
       .select('value')
-      .eq('key', 'inbound_email_enabled')
+      .eq('key', 'inbound_email_mode')
       .single();
 
-    expect(enabled!.value).toBe('true');
+    expect(enabled!.value).toBe('webhook');
 
     // Restore defaults
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
+    await svc.from('app_settings').update({ value: originalMode }).eq('key', 'inbound_email_mode');
     await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
   });
 });

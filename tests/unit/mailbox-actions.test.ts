@@ -216,6 +216,12 @@ describe('testImapConnection', () => {
     expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
       .toBe('Connected. 0 messages in INBOX. INBOX is empty, so no Authentication-Results header could be read.');
   });
+  it('says when the newest message\'s header names no server', async () => {
+    testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: '' } });
+    expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
+      .toBe('Connected. 2 messages in INBOX. The newest message\'s Authentication-Results header names no server,'
+        + ' so it cannot match a trusted server.');
+  });
   it('warns when the newest message was stamped by a different server than the trusted one', async () => {
     testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: 'mx.other.com' } });
     expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)

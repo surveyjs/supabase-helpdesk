@@ -177,6 +177,9 @@ function authNote(newest: NewestMessageAuth, imap: Pick<ImapSettings, 'folder' |
   if ('empty' in newest) found = ` ${imap.folder} is empty, so no Authentication-Results header could be read.`;
   else if ('error' in newest) found = ` Could not read the newest message: ${newest.error}.`;
   else if (newest.authservId === null) found = ' No Authentication-Results header found on the newest message.';
+  else if (newest.authservId === '') {
+    found = ' The newest message\'s Authentication-Results header names no server, so it cannot match a trusted server.';
+  }
   else found = ` Newest message: Authentication-Results added by ${newest.authservId}.`;
 
   if (!imap.authservId) {

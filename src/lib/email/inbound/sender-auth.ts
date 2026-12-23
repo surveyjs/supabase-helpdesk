@@ -47,8 +47,13 @@ function stripCommentsAndQuotes(s: string): string {
 /** Splits one Authentication-Results value into its authserv-id and method results (lower-cased). */
 function parseResults(raw: string): ParsedResults {
   const text = stripCommentsAndQuotes(raw).toLowerCase().replace(/\s*=\s*/g, '=');
-  const [head, ...clauses] = text.split(';');
-  const authservId = head.trim().split(/\s+/)[0] ?? '';
+  const [head, ...rest] = text.split(';');
+  const first = head.trim().split(/\s+/)[0] ?? '';
+  // RFC 8601 requires the authserv-id, but some hosts (Exchange Online) start with a result:
+  // then there is no id (it can never match a trusted server) and the first part is a clause.
+  const noId = first.includes('=');
+  const authservId = noId ? '' : first;
+  const clauses = noId ? [head, ...rest] : rest;
   const results: MethodResult[] = [];
   for (const clause of clauses) {
     // The method must start the clause; a "dmarc=pass" later in it is just a property value.
@@ -94,11 +99,14 @@ function trustedResults(headers: MailHeaders, opts: SenderAuthOptions): ParsedRe
   return null;
 }
 
-/** authserv-id of the topmost Authentication-Results header, for "Test connection" to show. */
+/**
+ * authserv-id of the topmost Authentication-Results header, for "Test connection" to show:
+ * null when there is no such header, '' when the header names no server.
+ */
 export function authservIdOf(headers: MailHeaders): string | null {
   const [top] = allValues(headers.get('authentication-results'));
   if (!top) return null;
-  return parseResults(top).authservId || null;
+  return parseResults(top).authservId;
 }
 
 /**

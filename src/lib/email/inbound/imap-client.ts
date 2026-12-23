@@ -124,6 +124,7 @@ export async function connectImap(login: ImapLogin): Promise<MailboxClient> {
 }
 
 /** What Test connection found on the newest message of the read folder. */
+/** authservId: null = no Authentication-Results header; '' = a header that names no server. */
 export type NewestMessageAuth = { empty: true } | { authservId: string | null } | { error: string };
 
 /** Authentication-Results values from a raw header block (unfolded, top to bottom). */

@@ -161,6 +161,12 @@ describe('senderAuth with a trusted authserv-id (R11)', () => {
   it('an empty trusted id keeps the topmost-header behaviour', () => {
     expect(senderAuth(ar('any.host; dmarc=pass header.from=example.com'), 'a@example.com', { authservId: '' }).verified).toBe(true);
   });
+  it('a header without an authserv-id (Exchange Online style) is read in full but never trusted', () => {
+    const ms = 'spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=example.com; dkim=none (message not signed) header.d=none;dmarc=none action=none header.from=example.com;';
+    expect(senderAuth(ar(ms), 'a@example.com').verified).toBe(true);
+    expect(senderAuth(ar(ms), 'a@example.com', trusted).verified).toBe(false);
+    expect(authservIdOf(ar(ms))).toBe('');
+  });
   it('authservIdOf reads the topmost authserv-id without comments', () => {
     expect(authservIdOf(ar(['(c) MX.Example.com 1; dmarc=pass', 'other; none']))).toBe('mx.example.com');
     expect(authservIdOf(h({}))).toBeNull();

@@ -11,7 +11,7 @@ What runs:
 | Service     | Role |
 |-------------|------|
 | `app`       | HelpDesk (Next.js). Starts only when the database schema matches the image. |
-| `scheduler` | Calls the SLA and notification jobs of `app`. |
+| `scheduler` | Calls the SLA, notification and incoming mail jobs of `app`, and holds the IMAP connection when incoming mail is read instantly. Must run, or no mail is read from the mailbox. |
 | `migrate`   | One-off: the only thing that changes the schema (`docker compose run --rm migrate`). |
 | `proxy`     | Caddy: the public entry of the domain. Supabase's API paths (`/auth/v1`, `/rest/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`, `/graphql/v1`) go to Supabase's gateway, everything else to `app`. |
 
@@ -77,6 +77,16 @@ section 10) into an empty directory, e.g. `/opt/helpdesk`, and run everything be
 
    Lost it? `docker compose run --rm app admin reset-password --email you@example.com`.
 
+6. Set up HelpDesk's own email in **Admin › Email** (step 2 is only Supabase's sign-up mail):
+   - *Outgoing mail (SMTP)*: the server notifications are sent from.
+   - *Incoming mail*: **Off**, **From a mailbox (IMAP)** (HelpDesk reads the support mailbox
+     itself, through the `scheduler` container) or **Webhook** (optional, for a provider's
+     inbound-mail service: set `INBOUND_EMAIL_WEBHOOK_SECRET` in `.env` and point the provider at
+     `APP_URL/api/inbound-email` with `Authorization: Bearer <secret>`).
+   - For IMAP, set *Trusted Authentication-Results server* to the server that stamps your
+     mailbox's mail (*Test connection* shows it). Until it is set, staff senders are verified by the
+     topmost `Authentication-Results` header. "Use TLS" on a port other than 993 requires STARTTLS.
+
 ## 3. Install — external Supabase
 
 1. Generate `.env`:
@@ -94,7 +104,8 @@ section 10) into an empty directory, e.g. `/opt/helpdesk`, and run everything be
    - In Supabase Auth settings set Site URL to `APP_URL` and add `APP_URL/**` to the redirect URLs.
 
 3. Then the same as bundled: `docker compose run --rm migrate --backup-confirmed`,
-   `docker compose up -d`, `docker compose run --rm app admin create --email you@example.com`.
+   `docker compose up -d`, `docker compose run --rm app admin create --email you@example.com`,
+   and Admin › Email (step 6 there).
    On a project that already has data, take a backup first — `migrate` applies nothing without
    `--backup-confirmed` and prints the UTC time to restore to.
 
@@ -270,6 +281,12 @@ listens on `127.0.0.1:8080` and on `proxy:80` in the compose network, without TL
   `migrate` applies nothing and exits with 2), then `docker compose restart app`.
 - **The log says the database is newer than the image** — you started an older version on an
   upgraded database: `./upgrade.sh --rollback`, or start the newer version again.
+- **No mail is read from the mailbox** (incoming mail set to IMAP) — check that `scheduler` runs
+  (`docker compose ps`, `docker compose logs scheduler`), and the status line and *Test connection*
+  in Admin › Email.
+- **Notifications stopped after upgrading to the version with the built-in mailbox** — the SMTP
+  password moved into Supabase Vault during the upgrade. If sending fails, enter the SMTP password
+  again in Admin › Email.
 - `docker compose ps` shows health; `docker compose logs -f app proxy` shows what happens.
 
 ## 10. Where the images and bundles come from

@@ -25,10 +25,10 @@ const payload = (over: Partial<InboundEmailPayload> = {}): InboundEmailPayload =
   ...over,
 });
 
-/** Inbound email on; `respond` answers everything else. */
-function useDb(respond: (q: FakeQuery) => FakeResult) {
+/** Inbound mode webhook (default); `respond` answers everything else. */
+function useDb(respond: (q: FakeQuery) => FakeResult, mode = 'webhook') {
   const fake = fakeSupabase((q) => {
-    if (q.table === 'app_settings' && hasEq(q, 'key', 'inbound_email_enabled')) return { data: { value: 'true' } };
+    if (q.table === 'app_settings' && hasEq(q, 'key', 'inbound_email_mode')) return { data: { value: mode } };
     return respond(q);
   });
   vi.mocked(createServiceRoleClient).mockReturnValue(fake.client as never);
@@ -41,6 +41,12 @@ const claims = (queries: FakeQuery[], op: 'insert' | 'delete') =>
 beforeEach(() => vi.clearAllMocks());
 
 describe('processInboundEmail: Message-ID claim', () => {
+  it('discards silently when the mode is off', async () => {
+    const queries = useDb(() => ({ data: null }), 'off');
+    expect(await processInboundEmail(payload())).toEqual({ success: true });
+    expect(claims(queries, 'insert')).toHaveLength(0);
+  });
+
   it('releases the claim when processing fails, so a retry is processed', async () => {
     const queries = useDb((q) => {
       if (q.table === 'profiles') return { data: AGENT };

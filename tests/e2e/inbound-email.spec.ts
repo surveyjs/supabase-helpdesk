@@ -1,11 +1,12 @@
+import { createHash } from 'node:crypto';
 import { test, expect, Page } from './fixtures';
 import { createServiceRoleClient } from '../helpers/supabase';
 import { loginViaForm } from '../helpers/auth';
 
-// Multiple describes in this file mutate the same `app_settings` rows
-// (`inbound_email_enabled`, `inbound_email_reply_to_address`). Under
-// `fullyParallel: true` they race across workers, so force file-level
-// serial execution.
+// Multiple describes in this file mutate the same global state (`app_settings`
+// inbound/IMAP rows, the mailbox state row, the IMAP password in Vault). Under
+// `fullyParallel: true` they race across workers, so force file-level serial
+// execution.
 test.describe.configure({ mode: 'serial' });
 
 /**
@@ -31,163 +32,362 @@ async function gotoAdmin(page: Page, path: string) {
 }
 
 // ============================================================
-// ADMIN CONFIGURATION
+// GLOBAL SETTINGS HELPERS (snapshot / restore)
 // ============================================================
 
-test.describe('Inbound Email Admin Configuration', () => {
+const INCOMING_KEYS = [
+  'inbound_email_mode', 'inbound_email_reply_to_address',
+  'imap_host', 'imap_port', 'imap_tls', 'imap_username', 'imap_folder',
+  'imap_processed_folder', 'imap_skipped_folder', 'imap_fetch_mode', 'imap_poll_seconds',
+  'imap_authserv_id',
+] as const;
+
+const STATE_COLUMNS =
+  'config_fingerprint, uidvalidity, next_uid, start_mode, start_since, last_check_at, last_success_at, last_error, last_new_count';
+
+type Settings = Record<string, string>;
+type MailboxState = Record<string, unknown>;
+type IncomingSnapshot = {
+  settings: Settings;
+  state: MailboxState;
+  failures: Record<string, unknown>[];
+  password: string | null;
+};
+
+async function readSettings(keys: readonly string[]): Promise<Settings> {
+  const { data, error } = await createServiceRoleClient().from('app_settings').select('key, value').in('key', [...keys]);
+  if (error) throw new Error(`read app_settings: ${error.message}`);
+  const rows = (data ?? []) as { key: string; value: string }[];
+  const missing = keys.filter((k) => !rows.some((r) => r.key === k));
+  if (missing.length) throw new Error(`app_settings rows missing: ${missing.join(', ')}`);
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+async function writeSettings(values: Settings) {
+  const svc = createServiceRoleClient();
+  for (const [key, value] of Object.entries(values)) {
+    const { data, error } = await svc.from('app_settings').update({ value }).eq('key', key).select('key');
+    if (error) throw new Error(`update app_settings.${key}: ${error.message}`);
+    if (!data || data.length !== 1) throw new Error(`app_settings.${key} not found`);
+  }
+}
+
+async function readPassword(): Promise<string | null> {
+  const { data, error } = await createServiceRoleClient().rpc('get_oauth_secret', { secret_name: 'imap_password' });
+  if (error) throw new Error(`read imap_password: ${error.message}`);
+  return typeof data === 'string' && data !== '' ? data : null;
+}
+
+async function writePassword(value: string | null) {
+  const svc = createServiceRoleClient();
+  const { error } = value === null
+    ? await svc.rpc('delete_oauth_secret', { secret_name: 'imap_password' })
+    : await svc.rpc('store_oauth_secret', { secret_name: 'imap_password', secret_value: value, secret_description: 'IMAP mailbox password' });
+  if (error) throw new Error(`write imap_password: ${error.message}`);
+}
+
+async function writeState(state: MailboxState) {
+  const { error } = await createServiceRoleClient().from('inbound_mailbox_state').update(state).eq('id', 1);
+  if (error) throw new Error(`update inbound_mailbox_state: ${error.message}`);
+}
+
+async function snapshotIncoming(): Promise<IncomingSnapshot> {
+  const svc = createServiceRoleClient();
+  const { data: state, error: stateErr } = await svc.from('inbound_mailbox_state').select(STATE_COLUMNS).eq('id', 1).single();
+  if (stateErr) throw new Error(`read inbound_mailbox_state: ${stateErr.message}`);
+  const { data: failures, error: failErr } = await svc.from('inbound_mailbox_failures').select('*');
+  if (failErr) throw new Error(`read inbound_mailbox_failures: ${failErr.message}`);
+  return {
+    settings: await readSettings(INCOMING_KEYS),
+    state: state as MailboxState,
+    failures: (failures ?? []) as Record<string, unknown>[],
+    password: await readPassword(),
+  };
+}
+
+async function restoreIncoming(snap: IncomingSnapshot) {
+  await writeSettings(snap.settings);
+  await writeState(snap.state);
+  if (snap.failures.length > 0) {
+    const { error } = await createServiceRoleClient().from('inbound_mailbox_failures').upsert(snap.failures);
+    if (error) throw new Error(`restore inbound_mailbox_failures: ${error.message}`);
+  }
+  await writePassword(snap.password);
+}
+
+const DEFAULT_INCOMING: Settings = {
+  inbound_email_mode: 'off',
+  inbound_email_reply_to_address: '',
+  imap_host: '',
+  imap_port: '993',
+  imap_tls: 'true',
+  imap_username: '',
+  imap_folder: 'INBOX',
+  imap_processed_folder: 'HelpDesk/Processed',
+  imap_skipped_folder: 'HelpDesk/Skipped',
+  imap_fetch_mode: 'poll',
+  imap_poll_seconds: '60',
+  imap_authserv_id: '',
+};
+
+const EMPTY_STATE: MailboxState = {
+  config_fingerprint: null, uidvalidity: null, next_uid: null, start_mode: 'now', start_since: null,
+  last_check_at: null, last_success_at: null, last_error: null, last_new_count: null,
+};
+
+/** Puts incoming mail into a known state: defaults, overridden by `settings`; no password unless given. */
+async function setIncoming(settings: Settings = {}, state: MailboxState = {}, password: string | null = null) {
+  await writeSettings({ ...DEFAULT_INCOMING, ...settings });
+  await writeState({ ...EMPTY_STATE, ...state });
+  await writePassword(password);
+}
+
+/** Same formula as mailboxFingerprint() in src/lib/email/settings.ts. */
+function fingerprint(host: string, port: number, username: string, folder: string): string {
+  return createHash('sha256')
+    .update([host.trim().toLowerCase(), String(port), username.trim().toLowerCase(), folder].join('|'))
+    .digest('hex');
+}
+
+/**
+ * Webhook-driven describes: snapshot the inbound settings, switch to `mode`
+ * before the describe, put the snapshot back after it.
+ */
+function useInboundMode(mode: 'webhook' | 'off') {
+  let saved: Settings | null = null;
+  test.beforeAll(async () => {
+    saved = await readSettings(['inbound_email_mode', 'inbound_email_reply_to_address']);
+    await writeSettings({ inbound_email_mode: mode, inbound_email_reply_to_address: 'support@test.com' });
+  });
+  test.afterAll(async () => {
+    if (saved) await writeSettings(saved);
+  });
+}
+
+// ============================================================
+// ADMIN › EMAIL: INCOMING MAIL
+// ============================================================
+
+test.describe('Admin › Email: incoming mail', () => {
   test.describe.configure({ mode: 'serial' });
 
-  test.afterAll(async () => {
-    // Restore defaults
-    const svc = createServiceRoleClient();
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
+  let saved: IncomingSnapshot | null = null;
+  test.beforeAll(async () => {
+    saved = await snapshotIncoming();
+  });
+  test.afterEach(async () => {
+    if (saved) await restoreIncoming(saved);
   });
 
-  test('admin can navigate to /admin/inbound-email', async ({ page }) => {
+  const incomingForm = (page: Page) => page.getByTestId('incoming-mail-survey-form');
+
+  async function openEmailPage(page: Page) {
     await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
-    await expect(page).toHaveURL(/\/admin\/inbound-email/, { timeout: 10000 });
-    await expect(page.getByRole('heading', { name: 'Inbound Email' })).toBeVisible();
-  });
+    await gotoAdmin(page, '/admin/email');
+    await expect(incomingForm(page).getByText('Webhook', { exact: true })).toBeVisible({ timeout: 15000 });
+  }
 
-  test('inbound email sidebar link is visible', async ({ page }) => {
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
-    await expect(page.getByRole('link', { name: 'Inbound Email' })).toBeVisible();
-  });
+  test('admin email page shows incoming mail section', async ({ page }) => {
+    await setIncoming({ inbound_email_mode: 'imap', imap_host: 'imap.example.test', imap_username: 'support@example.test' });
+    await openEmailPage(page);
 
-  test('toggle inbound email on/off', async ({ page }) => {
-    // Reset to a known-disabled state so the click below is guaranteed to enable.
-    const svc = createServiceRoleClient();
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
+    await expect(page.getByRole('heading', { level: 1, name: 'Email', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Outgoing mail (SMTP)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Incoming mail', exact: true })).toBeVisible();
 
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
+    const form = incomingForm(page);
+    await expect(form.getByText('Off', { exact: true })).toBeVisible();
+    await expect(form.getByText('From a mailbox (IMAP)', { exact: true })).toBeVisible();
+    await expect(form.getByRole('textbox', { name: 'IMAP server' })).toHaveValue('imap.example.test');
 
-    // Set reply-to address first (required when enabling)
-    const form = page.getByTestId('inbound-email-survey-form');
-    const replyToInput = form.getByRole('textbox', { name: /Reply-To Address/i });
-    await expect(replyToInput).toBeVisible({ timeout: 10000 });
-    await replyToInput.click();
-    await replyToInput.fill('support@test-helpdesk.com');
-    await replyToInput.press('Tab');
+    await expect(page.getByRole('button', { name: 'Test connection' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check now' })).toBeVisible();
+    const status = page.getByTestId('mailbox-status');
+    await expect(status).toContainText('Not checked yet');
+    // Saved as IMAP without a stored start point (I3), and no trusted Authentication-Results server (R11).
+    await expect(status).toContainText('Choose where to start reading: save the incoming mail settings again.');
+    await expect(status).toContainText('Staff senders are verified by the topmost Authentication-Results header');
+    await expect(form.getByRole('textbox', { name: 'Trusted Authentication-Results server' })).toHaveValue('');
 
-    // Enable - SurveyJS v3 renders boolean as a visually-hidden checkbox
-    // wrapped in a label. Clicking the label toggles the input via native
-    // HTML behavior and fires SurveyJS's onChange handler.
-    const checkbox = form.locator('input[name="inbound_email_enabled"]');
-    const checkboxLabel = form.locator('label.sd-boolean').first();
-    if (await checkboxLabel.count()) {
-      await checkboxLabel.click();
-    } else {
-      await checkbox.click({ force: true });
+    // Check now runs a real check: with incoming mail saved as off it refuses without connecting.
+    await setIncoming();
+    await page.getByRole('button', { name: 'Check now' }).click();
+    await expect(page.getByTestId('mailbox-action-result')).toHaveText('Incoming mail is not set to IMAP.', { timeout: 15000 });
+
+    // Links to the four auto-reply templates.
+    const templates = page.getByTestId('auto-reply-templates');
+    for (const name of ['Unknown Sender', 'Blocked User', 'Duplicate Ticket', 'Rate Limit']) {
+      await expect(templates.getByText(name, { exact: true })).toBeVisible();
     }
+    await expect(templates.getByRole('link', { name: 'Edit' }).first()).toHaveAttribute('href', '/admin/templates');
 
-    // Wait for autosave (no button to click in autosave mode)
-    // Verify saved in DB by polling
+    // The separate Inbound Email page is gone from the sidebar.
+    await expect(page.getByRole('link', { name: 'Inbound Email' })).toHaveCount(0);
+  });
+
+  test('status line shows the last check and the last success after a failure', async ({ page }) => {
+    await setIncoming(
+      { inbound_email_mode: 'imap', imap_host: 'imap.example.test', imap_username: 'support@example.test' },
+      {
+        last_check_at: '2026-12-20T10:05:00Z',
+        last_success_at: '2026-12-20T09:00:00Z',
+        last_error: 'Authentication failed',
+        last_new_count: 0,
+      },
+    );
+    await openEmailPage(page);
+    const status = page.getByTestId('mailbox-status');
+    await expect(status).toContainText('Last check');
+    await expect(status).toContainText('Authentication failed');
+    await expect(status).toContainText('Last successful check');
+
+    await writeState({ ...EMPTY_STATE, last_check_at: '2026-12-20T10:05:00Z', last_success_at: '2026-12-20T10:05:00Z', last_new_count: 2 });
+    await page.reload();
+    await expect(page.getByTestId('mailbox-status')).toContainText('2 new · OK', { timeout: 15000 });
+    await expect(page.getByTestId('mailbox-status')).not.toContainText('Last successful check');
+  });
+
+  test('/admin/inbound-email redirects to /admin/email', async ({ page }) => {
+    await loginAs(page, 'admin@example.com');
+    await page.goto('/admin/inbound-email');
+    await expect(page).toHaveURL(/\/admin\/email$/, { timeout: 15000 });
+    await expect(page.getByRole('heading', { name: 'Incoming mail', exact: true })).toBeVisible();
+  });
+
+  test('IMAP fields show only in mailbox mode', async ({ page }) => {
+    await setIncoming();
+    await openEmailPage(page);
+    const form = incomingForm(page);
+    const host = form.getByRole('textbox', { name: 'IMAP server' });
+
+    await expect(host).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Test connection' })).toBeHidden();
+
+    await form.getByText('From a mailbox (IMAP)', { exact: true }).click();
+    await expect(host).toBeVisible();
+    await expect(form.getByText('Read from folder', { exact: true })).toBeVisible();
+    await expect(form.getByText('Move processed mail to', { exact: true })).toBeVisible();
+    await expect(form.getByText('Move skipped mail to', { exact: true })).toBeVisible();
+    await expect(form.getByText('Instantly (keep the connection open)', { exact: true })).toBeVisible();
+    await expect(form.getByRole('spinbutton', { name: 'Seconds between checks' })).toBeVisible();
+    await form.getByText('Instantly (keep the connection open)', { exact: true }).click();
+    await expect(form.getByRole('spinbutton', { name: 'Seconds between checks' })).toBeHidden();
+
+    // Test connection checks the settings as typed, not saved: with host and
+    // username typed (saved ones are empty) it asks for the password and never connects.
+    await host.fill('imap.example.test');
+    await form.getByRole('textbox', { name: 'Username' }).fill('support@example.test');
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await expect(page.getByTestId('mailbox-action-result')).toHaveText('Enter the mailbox password.', { timeout: 15000 });
+
+    await form.getByText('Webhook', { exact: true }).click();
+    await expect(host).toBeHidden();
+    await expect(form.getByText(/\/api\/inbound-email/)).toBeVisible();
+    await expect(form.getByText(/Authorization: Bearer <INBOUND_EMAIL_WEBHOOK_SECRET>/)).toBeVisible();
+
+    await form.getByText('Off', { exact: true }).click();
+    await expect(host).toBeHidden();
+    await expect(form.getByText(/\/api\/inbound-email/)).toBeHidden();
+  });
+
+  test('start choice appears when the mailbox changes', async ({ page }) => {
+    // A mailbox that was started: the stored fingerprint matches the saved settings.
+    await setIncoming(
+      { inbound_email_mode: 'imap', imap_host: 'imap.example.test', imap_username: 'support@example.test' },
+      { config_fingerprint: fingerprint('imap.example.test', 993, 'support@example.test', 'INBOX'), uidvalidity: 1, next_uid: 1 },
+      'e2e-fake-imap-password',
+    );
+    await openEmailPage(page);
+    const form = incomingForm(page);
+    const startChoice = form.getByText('Only mail that arrives from now on', { exact: true });
+    const username = form.getByRole('textbox', { name: 'Username' });
+
+    await expect(username).toHaveValue('support@example.test');
+    await expect(startChoice).toBeHidden();
+
+    await username.fill('other@example.test');
+    await expect(startChoice).toBeVisible();
+    await form.getByText('Unprocessed mail received since', { exact: true }).click();
+    await expect(form.getByLabel('Start date')).toBeVisible();
+
+    await username.fill('support@example.test');
+    await expect(startChoice).toBeHidden();
+
+    // Save a mailbox change (the password stays stored, so the form is not rebuilt): once saved,
+    // the new mailbox is the stored one and the start choice goes away ...
+    await username.fill('other@example.test');
+    await form.getByText('Only mail that arrives from now on', { exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Incoming mail settings saved.')).toBeVisible({ timeout: 15000 });
     await expect.poll(async () => {
-      const { data } = await svc
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'inbound_email_enabled')
-        .single();
-      return data?.value;
-    }, { timeout: 20000, intervals: [500, 500, 1000] }).toBe('true');
+      const { data, error } = await createServiceRoleClient()
+        .from('inbound_mailbox_state').select('config_fingerprint').eq('id', 1).single();
+      if (error) throw new Error(error.message);
+      return data.config_fingerprint;
+    }).toBe(fingerprint('imap.example.test', 993, 'other@example.test', 'INBOX'));
+    await expect(startChoice).toBeHidden({ timeout: 15000 });
+    await expect(username).toHaveValue('other@example.test');
 
-    // Reload and verify persisted
+    // ... and going back to the previous mailbox is a change again.
+    await username.fill('support@example.test');
+    await expect(startChoice).toBeVisible();
+
+    // Never started (no stored fingerprint): switching IMAP on asks where to start.
+    await setIncoming();
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Inbound Email' })).toBeVisible({ timeout: 10000 });
-    const reloadedCheckbox = page.getByTestId('inbound-email-survey-form').locator('input[name="inbound_email_enabled"]');
-    await expect(reloadedCheckbox).toBeChecked({ timeout: 10000 });
+    await expect(form.getByText('Webhook', { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(startChoice).toBeHidden();
+    await form.getByText('From a mailbox (IMAP)', { exact: true }).click();
+    await expect(startChoice).toBeVisible();
   });
 
-  test('set reply-to address with validation', async ({ page }) => {
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
+  test('webhook mode requires a reply-to address', async ({ page }) => {
+    await setIncoming();
+    await openEmailPage(page);
+    const form = incomingForm(page);
 
-    // Clear reply-to address (should trigger validation on autosave)
-    const form = page.getByTestId('inbound-email-survey-form');
-    const replyToInput = form.getByRole('textbox', { name: /Reply-To Address/i });
-    await replyToInput.fill('');
-    await replyToInput.blur();
+    await form.getByText('Webhook', { exact: true }).click();
+    const replyTo = form.getByRole('textbox', { name: /Reply-To address/ });
+    await expect(replyTo).toHaveValue('');
+    await expect(form.getByText('Leave empty to use the mailbox address.')).toBeVisible();
 
-    // Wait for autosave
-    await page.waitForTimeout(1500);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(replyTo).toHaveAttribute('aria-invalid', 'true');
+    expect((await readSettings(['inbound_email_mode'])).inbound_email_mode).toBe('off');
 
-    // With validation errors in SurveyJS, check if an error message or aria-invalid appears
-    // The form should show either an error message or invalid state
-    const errorText = page.getByText(/email|required|invalid/i).first();
-    const hasError = await errorText.isVisible().catch(() => false);
-    
-    // If no visible error text, check for aria-invalid on the input
-    const hasAriaInvalid = await replyToInput.evaluate((el) =>
-      el.getAttribute('aria-invalid') === 'true'
-    ).catch(() => false);
-    
-    if (!hasError && !hasAriaInvalid) {
-      // SurveyJS might not show validation error in autosave mode, which is acceptable
-      // Just verify the field is still empty
-      await expect(replyToInput).toHaveValue('');
-    }
+    await replyTo.fill('support@e2e-helpdesk.test');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Incoming mail settings saved.')).toBeVisible({ timeout: 15000 });
+    expect(await readSettings(['inbound_email_mode', 'inbound_email_reply_to_address'])).toEqual({
+      inbound_email_mode: 'webhook',
+      inbound_email_reply_to_address: 'support@e2e-helpdesk.test',
+    });
   });
 
-  test('settings persist after save', async ({ page }) => {
-    // Reset database to clean state
-    const svc = createServiceRoleClient();
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
-    
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
+  test('password field never shows the stored password', async ({ page }) => {
+    const secret = 'e2e-fake-imap-secret';
+    await setIncoming();
+    await openEmailPage(page);
+    const form = incomingForm(page);
 
-    // Reload page to get fresh data
+    // Save a new (fake) mailbox with a password: the field is cleared after saving.
+    await form.getByText('From a mailbox (IMAP)', { exact: true }).click();
+    await form.getByRole('textbox', { name: 'IMAP server' }).fill('imap.example.test');
+    await form.getByRole('textbox', { name: 'Username' }).fill('support@example.test');
+    const password = form.getByLabel('Password');
+    await password.fill(secret);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Incoming mail settings saved.')).toBeVisible({ timeout: 15000 });
+    await expect(password).toHaveValue('');
+    expect(await readPassword()).toBe(secret);
+    expect((await readSettings(['inbound_email_mode'])).inbound_email_mode).toBe('imap');
+
+    // After a reload the field is empty with the "unchanged" placeholder, and the secret is nowhere on the page.
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Inbound Email' })).toBeVisible({ timeout: 10000 });
-
-    // Set valid configuration
-    const form = page.getByTestId('inbound-email-survey-form');
-    const replyToInput = form.getByRole('textbox', { name: /Reply-To Address/i });
-    
-    // Type the new value
-    await replyToInput.fill('support@persist-test.com');
-    
-    // Blur the field to trigger the change event in SurveyJS
-    await replyToInput.blur();
-
-    // Wait for autosave (debounce 700ms + server action) by polling DB.
-    await expect.poll(async () => {
-      const { data } = await svc
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'inbound_email_reply_to_address')
-        .single();
-      return data?.value;
-    }, { timeout: 20000, intervals: [500, 500, 1000] }).toBe('support@persist-test.com');
-
-    // Reload and check UI reflects saved state
-    await page.reload();
-    const reloadedForm = page.getByTestId('inbound-email-survey-form');
-    await expect(reloadedForm.getByRole('textbox', { name: /Reply-To Address/i })).toHaveValue('support@persist-test.com', { timeout: 10000 });
-  });
-
-  test('auto-reply templates section is visible', async ({ page }) => {
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
-
-    await expect(page.getByText('Auto-Reply Templates')).toBeVisible();
-    await expect(page.getByText('Unknown Sender')).toBeVisible();
-    await expect(page.getByText('Blocked User')).toBeVisible();
-    await expect(page.getByText('Duplicate Ticket')).toBeVisible();
-    await expect(page.locator('.divide-y').getByText('Rate Limit')).toBeVisible();
-  });
-
-  test('webhook endpoint info is displayed', async ({ page }) => {
-    await loginAs(page, 'admin@example.com');
-    await gotoAdmin(page, '/admin/inbound-email');
-
-    await expect(page.getByText('Webhook Endpoint')).toBeVisible();
-    await expect(page.getByText('POST /api/inbound-email')).toBeVisible();
+    await expect(form.getByLabel('Password')).toBeVisible({ timeout: 15000 });
+    await expect(form.getByLabel('Password')).toHaveValue('');
+    await expect(form.getByLabel('Password')).toHaveAttribute('placeholder', '•••• (unchanged)');
+    expect(await page.content()).not.toContain(secret);
   });
 });
 
@@ -196,16 +396,14 @@ test.describe('Inbound Email Admin Configuration', () => {
 // ============================================================
 
 test.describe('Email Signature Stripping', () => {
+  useInboundMode('webhook');
+
   // These tests are integration tests that validate signature stripping
   // through the inbound email processing pipeline.
   // The stripEmailSignature function handles these patterns:
 
   test('strips standard "-- " signature delimiter', async ({ request }) => {
     const svc = createServiceRoleClient();
-
-    // Enable inbound email
-    await svc.from('app_settings').update({ value: 'true' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: 'support@test.com' }).eq('key', 'inbound_email_reply_to_address');
 
     // Get a known user email
     const { data: user } = await svc.from('profiles').select('email').eq('role', 'user').limit(1).single();
@@ -260,10 +458,6 @@ test.describe('Email Signature Stripping', () => {
       await svc.from('posts').delete().eq('ticket_id', ticket.id);
       await svc.from('tickets').delete().eq('id', ticket.id);
     }
-
-    // Restore
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
   });
 });
 
@@ -272,12 +466,10 @@ test.describe('Email Signature Stripping', () => {
 // ============================================================
 
 test.describe('Thread Matching', () => {
+  useInboundMode('webhook');
+
   test('webhook creates reply when subject has [Ticket #ID]', async ({ request }) => {
     const svc = createServiceRoleClient();
-
-    // Enable inbound email
-    await svc.from('app_settings').update({ value: 'true' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: 'support@test.com' }).eq('key', 'inbound_email_reply_to_address');
 
     // Get a known user
     const { data: user } = await svc.from('profiles').select('id, email').eq('role', 'user').limit(1).single();
@@ -346,10 +538,6 @@ test.describe('Thread Matching', () => {
     await svc.from('activity_log').delete().eq('ticket_id', ticket.id);
     await svc.from('posts').delete().eq('ticket_id', ticket.id);
     await svc.from('tickets').delete().eq('id', ticket.id);
-
-    // Restore
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
   });
 });
 
@@ -358,6 +546,9 @@ test.describe('Thread Matching', () => {
 // ============================================================
 
 test.describe('Inbound Email Webhook', () => {
+  // Discarding while off is checked below; the auth check does not depend on the mode.
+  useInboundMode('off');
+
   test('returns 200 for all requests', async ({ request }) => {
     const response = await request.post('/api/inbound-email', {
       headers: { 'Content-Type': 'application/json' },
@@ -374,11 +565,6 @@ test.describe('Inbound Email Webhook', () => {
   });
 
   test('unknown sender email is discarded when inbound disabled', async ({ request }) => {
-    const svc = createServiceRoleClient();
-
-    // Ensure disabled
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-
     const response = await request.post('/api/inbound-email', {
       headers: {
         'Content-Type': 'application/json',
@@ -403,18 +589,10 @@ test.describe('Inbound Email Webhook', () => {
 // ============================================================
 
 test.describe('New Ticket Creation by Email', () => {
-  test.afterAll(async () => {
-    const svc = createServiceRoleClient();
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
-  });
+  useInboundMode('webhook');
 
   test('email from known user creates a ticket', async ({ request }) => {
     const svc = createServiceRoleClient();
-
-    // Enable inbound email
-    await svc.from('app_settings').update({ value: 'true' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: 'support@test.com' }).eq('key', 'inbound_email_reply_to_address');
 
     const { data: user } = await svc.from('profiles').select('id, email').eq('role', 'user').limit(1).single();
     if (!user?.email) return;
@@ -487,12 +665,10 @@ test.describe('New Ticket Creation by Email', () => {
 // ============================================================
 
 test.describe('Reply by Email', () => {
+  useInboundMode('webhook');
+
   test('non-agent reply to closed ticket re-opens it', async ({ request }) => {
     const svc = createServiceRoleClient();
-
-    // Enable inbound email
-    await svc.from('app_settings').update({ value: 'true' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: 'support@test.com' }).eq('key', 'inbound_email_reply_to_address');
 
     const { data: user } = await svc.from('profiles').select('id, email').eq('role', 'user').limit(1).single();
     if (!user?.email) return;
@@ -566,10 +742,6 @@ test.describe('Reply by Email', () => {
     await svc.from('activity_log').delete().eq('ticket_id', ticket.id);
     await svc.from('posts').delete().eq('ticket_id', ticket.id);
     await svc.from('tickets').delete().eq('id', ticket.id);
-
-    // Restore
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
   });
 });
 
@@ -578,12 +750,10 @@ test.describe('Reply by Email', () => {
 // ============================================================
 
 test.describe('Auto-Reply Rate Limiting', () => {
+  useInboundMode('webhook');
+
   test('auto-replies are rate limited to 3 per hour', async ({ request }) => {
     const svc = createServiceRoleClient();
-
-    // Enable inbound email
-    await svc.from('app_settings').update({ value: 'true' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: 'support@test.com' }).eq('key', 'inbound_email_reply_to_address');
 
     const unknownEmail = `ratelimit-${Date.now()}@unknown.local`;
 
@@ -615,9 +785,5 @@ test.describe('Auto-Reply Rate Limiting', () => {
 
     // Cleanup
     await svc.from('auto_reply_log').delete().eq('recipient_email', unknownEmail.toLowerCase());
-
-    // Restore
-    await svc.from('app_settings').update({ value: 'false' }).eq('key', 'inbound_email_enabled');
-    await svc.from('app_settings').update({ value: '' }).eq('key', 'inbound_email_reply_to_address');
   });
 });

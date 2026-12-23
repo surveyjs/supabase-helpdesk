@@ -1,0 +1,154 @@
+{
+  "showQuestionNumbers": "off",
+  "clearInvisibleValues": "none",
+  "textUpdateMode": "onTyping",
+  "pages": [
+    {
+      "elements": [
+        {
+          "type": "radiogroup",
+          "name": "inbound_mode",
+          "title": "Receive mail",
+          "defaultValue": "off",
+          "choices": [
+            { "value": "off", "text": "Off" },
+            { "value": "imap", "text": "From a mailbox (IMAP)" },
+            { "value": "webhook", "text": "Webhook" }
+          ]
+        },
+        {
+          "type": "text",
+          "name": "imap_host",
+          "title": "IMAP server",
+          "placeholder": "imap.example.com",
+          "visibleIf": "{inbound_mode} = 'imap'",
+          "requiredIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_port",
+          "title": "Port",
+          "inputType": "number",
+          "min": 1,
+          "max": 65535,
+          "startWithNewLine": false,
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "boolean",
+          "name": "imap_tls",
+          "title": "Use TLS",
+          "renderAs": "checkbox",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_username",
+          "title": "Username",
+          "visibleIf": "{inbound_mode} = 'imap'",
+          "requiredIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_password",
+          "title": "Password",
+          "inputType": "password",
+          "startWithNewLine": false,
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_folder",
+          "title": "Read from folder",
+          "placeholder": "INBOX",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_processed_folder",
+          "title": "Move processed mail to",
+          "placeholder": "HelpDesk/Processed",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "text",
+          "name": "imap_skipped_folder",
+          "title": "Move skipped mail to",
+          "placeholder": "HelpDesk/Skipped",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "radiogroup",
+          "name": "imap_fetch_mode",
+          "title": "New mail",
+          "defaultValue": "poll",
+          "visibleIf": "{inbound_mode} = 'imap'",
+          "choices": [
+            { "value": "poll", "text": "Check every N seconds" },
+            { "value": "idle", "text": "Instantly (keep the connection open)" }
+          ]
+        },
+        {
+          "type": "text",
+          "name": "imap_poll_seconds",
+          "title": "Seconds between checks",
+          "description": "From 30 to 3600. Instant mode also checks every 5 minutes, in case a push signal is lost.",
+          "inputType": "number",
+          "min": 30,
+          "max": 3600,
+          "visibleIf": "{inbound_mode} = 'imap' and {imap_fetch_mode} = 'poll'"
+        },
+        {
+          "type": "text",
+          "name": "imap_authserv_id",
+          "title": "Trusted Authentication-Results server",
+          "description": "Only Authentication-Results headers added by this server are trusted. Test connection shows the value found on the newest message.",
+          "placeholder": "mx.example.com",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
+          "type": "panel",
+          "name": "start_choice",
+          "visibleIf": "{inbound_mode} = 'imap' and ({stored_mailbox_started} <> true or {imap_host} <> {stored_imap_host} or {imap_port} <> {stored_imap_port} or {imap_username} <> {stored_imap_username} or {imap_folder} <> {stored_imap_folder})",
+          "elements": [
+            {
+              "type": "radiogroup",
+              "name": "start_mode",
+              "title": "Start reading",
+              "description": "This is a new mailbox (or a new folder) for the helpdesk. Choose which mail to read first.",
+              "defaultValue": "now",
+              "choices": [
+                { "value": "now", "text": "Only mail that arrives from now on" },
+                { "value": "since", "text": "Unprocessed mail received since" }
+              ]
+            },
+            {
+              "type": "text",
+              "name": "start_since",
+              "title": "Start date",
+              "inputType": "date",
+              "visibleIf": "{start_mode} = 'since'",
+              "isRequired": true
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "name": "reply_to_address",
+          "title": "Reply-To address",
+          "description": "Leave empty to use the mailbox address.",
+          "inputType": "email",
+          "placeholder": "support@example.com",
+          "requiredIf": "{inbound_mode} = 'webhook'",
+          "validators": [{ "type": "email" }]
+        },
+        {
+          "type": "html",
+          "name": "webhook_info",
+          "visibleIf": "{inbound_mode} = 'webhook'",
+          "html": "<p class=\"text-sm text-gray-600\">Point your email provider's inbound webhook at:</p><p><code class=\"block bg-gray-50 px-3 py-2 rounded text-sm text-gray-800 font-mono\">POST {app_url}/api/inbound-email</code></p><p class=\"text-sm text-gray-600 mt-2\">Authenticate with <code>Authorization: Bearer &lt;INBOUND_EMAIL_WEBHOOK_SECRET&gt;</code> (the environment variable of the app).</p>"
+        }
+      ]
+    }
+  ]
+}

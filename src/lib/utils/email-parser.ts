@@ -80,3 +80,10 @@ export function extractTicketIdFromSubject(subject: string): number | null {
   const id = parseInt(match[1], 10);
   return isNaN(id) ? null : id;
 }
+
+/** Canonical form of a Message-ID: trimmed, one pair of `<>` removed, lower-cased. */
+export function normalizeMessageId(id: string): string {
+  let s = id.trim();
+  if (s.startsWith('<') && s.endsWith('>')) s = s.slice(1, -1);
+  return s.trim().toLowerCase();
+}

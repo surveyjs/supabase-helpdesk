@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type MutableRefObject } from 'react';
 import type { Model } from 'survey-core';
 import { planClearAfterSave } from '@/components/features/survey/clear-after-save';
 import { SurveyJsonForm } from '@/components/features/survey/SurveyJsonForm';
@@ -20,9 +20,14 @@ type AdminSurveyFormProps = {
   className?: string;
   /** Fields (e.g. write-only secrets) to reset to '' after a save that sent a non-blank value. */
   clearOnSave?: string[];
+  /** Receives the form's current (possibly unsaved) data after every change. */
+  onDataChange?: (data: Record<string, unknown>) => void;
+  /** Optional: receives the SurveyJS model, so the parent can read or set values. */
+  modelRef?: MutableRefObject<Model | null>;
 };
 
-function defaultToFormData(data: Record<string, unknown>): FormData {
+/** SurveyJS data → FormData the way server actions read it (booleans: 'on' when true, omitted when false). */
+export function defaultToFormData(data: Record<string, unknown>): FormData {
   const fd = new FormData();
   for (const [key, value] of Object.entries(data)) {
     if (value === undefined || value === null) continue;
@@ -58,6 +63,8 @@ export function AdminSurveyForm({
   successMessage = 'Settings saved.',
   className,
   clearOnSave,
+  onDataChange,
+  modelRef: externalModelRef,
 }: AdminSurveyFormProps) {
   const [isPending, startTransition] = useTransition();
   const [message, setMessage] = useState('');
@@ -66,7 +73,8 @@ export function AdminSurveyForm({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDataRef = useRef<Record<string, unknown> | null>(null);
   const lastSavedSnapshotRef = useRef(JSON.stringify(data));
-  const modelRef = useRef<Model | null>(null);
+  const ownModelRef = useRef<Model | null>(null);
+  const modelRef = externalModelRef ?? ownModelRef;
   const suppressChangeRef = useRef(false);
   // Saves started but not yet resolved.
   const inFlightRef = useRef(0);
@@ -143,7 +151,7 @@ export function AdminSurveyForm({
       setIsError(false);
       setMessage(result?.message ?? successMessage);
     });
-  }, [mode, saveAction, successMessage, toFormData, clearOnSave]);
+  }, [mode, saveAction, successMessage, toFormData, clearOnSave, modelRef]);
 
   const queueSave = useCallback((nextData: Record<string, unknown>) => {
     if (suppressChangeRef.current) return;
@@ -160,6 +168,11 @@ export function AdminSurveyForm({
     }, debounceMs);
   }, [debounceMs, saveNow]);
 
+  const handleAutosaveChange = useCallback((nextData: Record<string, unknown>) => {
+    onDataChange?.(nextData);
+    queueSave(nextData);
+  }, [onDataChange, queueSave]);
+
   const content = useMemo(() => {
     if (mode === 'autosave') {
       return (
@@ -167,7 +180,7 @@ export function AdminSurveyForm({
           schema={schema}
           data={data}
           mode="autosave"
-          onValueChanged={queueSave}
+          onValueChanged={handleAutosaveChange}
           modelRef={modelRef}
           className={className}
         />
@@ -182,10 +195,12 @@ export function AdminSurveyForm({
         keepOpen={keepOpen}
         completeText="Save changes"
         onComplete={saveNow}
+        onValueChanged={onDataChange}
+        modelRef={modelRef}
         className={className}
       />
     );
-  }, [className, data, keepOpen, mode, queueSave, saveNow, schema]);
+  }, [className, data, keepOpen, mode, handleAutosaveChange, modelRef, onDataChange, saveNow, schema]);
 
   return (
     <>

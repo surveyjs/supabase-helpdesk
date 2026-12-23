@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { processInboundEmail } from '@/lib/actions/inbound-email';
+import { getInboundMode } from '@/lib/email/settings';
 import type { InboundEmailPayload } from '@/lib/actions/inbound-email';
 
 /**
@@ -38,6 +39,11 @@ export async function POST(request: Request) {
 
     if (authHeader !== `Bearer ${webhookSecret}`) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // In imap mode the mailbox is the source of truth; refuse webhook delivery.
+    if ((await getInboundMode()) === 'imap') {
+      return NextResponse.json({ error: 'Inbound mail is read from the mailbox' }, { status: 503 });
     }
 
     // -----------------------------------------------------------

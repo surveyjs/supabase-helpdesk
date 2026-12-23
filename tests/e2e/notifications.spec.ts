@@ -78,7 +78,7 @@ test.describe('Admin Email Configuration', () => {
   test('admin can access email config page', async ({ page }) => {
     await loginAs(page, 'admin@example.com');
     await gotoAdmin(page, '/admin/email');
-    await expect(page.getByRole('heading', { name: 'Email Configuration' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Email', exact: true })).toBeVisible({ timeout: 10000 });
   });
 
   test('admin can save SMTP settings', async ({ page }) => {
@@ -86,7 +86,7 @@ test.describe('Admin Email Configuration', () => {
     await gotoAdmin(page, '/admin/email');
 
     // Wait for the form to be fully hydrated
-    await expect(page.getByText('SMTP Settings')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { name: 'Outgoing mail (SMTP)' })).toBeVisible({ timeout: 10000 });
 
     const smtpForm = page.getByTestId('email-smtp-survey-form');
 

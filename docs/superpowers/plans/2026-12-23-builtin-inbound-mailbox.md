@@ -17,7 +17,7 @@
 
 ## Global Constraints
 
-- **Migration:** next free number is **020** (`supabase/migrations/020_inbound_mailbox.sql`). It must be re-runnable.
+- **Migration:** next free number is **020** (`supabase/migrations/021_inbound_mailbox.sql`). It must be re-runnable.
 - **Production must not change behaviour on deploy:** `inbound_email_mode` = `webhook` where `inbound_email_enabled = 'true'`, else `off`. No migration turns anything on.
 - **`inbound_email_mode`** (`off` | `imap` | `webhook`) is the **only** on/off switch. The `inbound_email_enabled` row is deleted by 020, and every reader moves to the mode.
 - **Secrets:** Vault secrets `imap_password` and `smtp_password` are read and written via the existing RPCs `store_oauth_secret(secret_name, secret_value, secret_description)` and `get_oauth_secret(secret_name)` (service role only). Passwords are never sent to the browser. A blank password field on save keeps the stored one.
@@ -36,7 +36,7 @@
 - **Fallback Message-ID** when a message has none: `<imap-{uidvalidity}-{uid}@helpdesk.local>`.
 - **Message-ID normalization** for lookups: trim, strip one pair of `<>`, lowercase.
 - **Unit tests** run on Windows from an uppercase cwd: `powershell -NoProfile -Command "Set-Location C:\Work\supabase-helpdesk; npx vitest run --config vitest.config.ts <files>"`.
-- **DB tests** need the local Supabase (54321) with 020 applied. Apply it with `(echo BEGIN; cat supabase/migrations/020_inbound_mailbox.sql; echo "INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES ('020','inbound_mailbox') ON CONFLICT DO NOTHING;"; echo COMMIT) | docker exec -i supabase_db_helpdesk psql -U postgres -v ON_ERROR_STOP=1`.
+- **DB tests** need the local Supabase (54321) with 020 applied. Apply it with `(echo BEGIN; cat supabase/migrations/021_inbound_mailbox.sql; echo "INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES ('020','inbound_mailbox') ON CONFLICT DO NOTHING;"; echo COMMIT) | docker exec -i supabase_db_helpdesk psql -U postgres -v ON_ERROR_STOP=1`.
 - **The AnswerDesk package holds real customer data.** Scripts may read it, but tests use synthetic fixtures only and scripts print counts only.
 - **Commits** end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never push without asking.
 
@@ -62,10 +62,10 @@
 
 ## Part 1 — Mailbox and Admin › Email
 
-### Task 1: Migration 020
+### Task 1: Migration 021
 
 **Files:**
-- Create: `supabase/migrations/020_inbound_mailbox.sql`
+- Create: `supabase/migrations/021_inbound_mailbox.sql`
 - Create: `tests/db/041-inbound-mailbox.test.ts`
 - Modify: `tests/db/017-inbound-email.test.ts` (the `inbound_email_enabled` tests move to `inbound_email_mode`)
 - Modify: `supabase/upgrade-expectations.json`
@@ -113,7 +113,7 @@
   Run: `powershell -NoProfile -Command "Set-Location C:\Work\supabase-helpdesk; npx vitest run --config vitest.config.ts tests/db/041-inbound-mailbox.test.ts"`
   Expected: FAIL (`inbound_email_mode` missing, relation does not exist).
 
-- [ ] **Step 3: Write `020_inbound_mailbox.sql`** as in Interfaces.
+- [ ] **Step 3: Write `021_inbound_mailbox.sql`** as in Interfaces.
   - **Order:**
     1. Insert the mode, computed from `inbound_email_enabled`.
     2. Insert the other keys.
@@ -135,7 +135,7 @@
 
 - [ ] **Step 7: Declare the data changes in `supabase/upgrade-expectations.json`:**
   ```json
-  "020_inbound_mailbox.sql": {
+  "021_inbound_mailbox.sql": {
     "app_settings": {"changed": true, "reason": "replaces inbound_email_enabled with inbound_email_mode and adds IMAP settings"},
     "email_config": {"changed": true, "reason": "moves the SMTP password into Vault"}
   }
@@ -811,7 +811,7 @@
 
 - [ ] **Step 2: Run it to verify it fails.** `… tests/unit/answerdesk-email-refs.test.ts`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** the lib, the script, the SQL, the `import.sh` command and the README section ("email-refs: run once after migration 020; prints counts only").
+- [ ] **Step 3: Implement** the lib, the script, the SQL, the `import.sh` command and the README section ("email-refs: run once after migration 021; prints counts only").
   - The README also lists the **takeover steps** from the spec's *Rollout* item 3:
     1. Run `email-refs`.
     2. Configure and verify SMTP. This is the owner's call: it lifts the "production SMTP stays unconfigured" rule.

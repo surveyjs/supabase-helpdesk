@@ -150,6 +150,43 @@ PKG=/path/to/answerdesk-migration WORK=/path/to/work DB_CONTAINER=supabase-db \
 `fix-notes.sql` turns those posts into internal notes in one transaction. It prints how many were
 converted. Running it again converts nothing more.
 
+## Email Message-IDs (reply threading)
+
+Customers reply to old AnswerDesk emails, and those replies carry AnswerDesk Message-IDs in
+`In-Reply-To` and `References`. `email-refs` imports those IDs into `ticket_email_references`
+(migration 021), so the built-in mailbox threads such replies onto the imported ticket. Run it
+once after migration 021, on the machine with the export package and the DB container:
+
+```bash
+PKG=/path/to/answerdesk-migration WORK=/path/to/work DB_CONTAINER=supabase-db \
+  scripts/answerdesk/import.sh email-refs
+```
+
+`email-refs.mjs` reads `EmailReferences` and `EmailPosts` (through each post's ticket) and writes
+`$WORK/email_refs.tsv`. `email-refs.sql` loads it with `\copy` and inserts through
+`adimport.ticket_map`, in one transaction. The first ticket wins for a repeated Message-ID, and
+running it again adds nothing. It prints counts only, never Message-IDs or ticket ids.
+
+`import.sh test-email-refs` checks `email-refs.sql` on synthetic data and rolls back. It defaults
+to the local stack (`supabase_db_helpdesk`), refuses `supabase-*` containers, and refuses to run
+if an `adimport` schema already exists.
+
+### Taking over the mailbox
+
+1. Run `email-refs`.
+2. Configure and verify SMTP. This is the owner's call: it lifts the "production SMTP stays
+   unconfigured" rule above.
+3. Stop AnswerDesk reading the mailbox. The start date is the date of the AnswerDesk export the
+   import was made from. Check whether AnswerDesk leaves handled mail in INBOX: if AnswerDesk
+   moved handled mail out of INBOX, move mail received since the export date back to INBOX before
+   switching on, because mail outside the read folder is not read.
+4. Switch Admin > Email to IMAP with "Unprocessed mail received since" the export date. Mail that
+   was already imported (its own Message-ID is in `ticket_email_references`) is accepted without a
+   new ticket or post, so reading from the export date does not duplicate tickets.
+5. Run Test connection, then Check now. Test connection also shows which server added the newest
+   message's `Authentication-Results` header; enter it as the trusted server so only that
+   server's header verifies staff senders.
+
 ## Other tools
 
 - `stats.mjs <pkg>` prints aggregate counts and value distributions for the source tables.

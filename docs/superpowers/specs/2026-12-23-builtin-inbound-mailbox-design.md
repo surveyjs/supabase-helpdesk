@@ -247,6 +247,8 @@ The first time a mailbox is switched on, before anything is read:
       - the host's `Authentication-Results` shows `dmarc=fail`.
    3. **Work out the sender check.** `senderVerified` is true when the host's `Authentication-Results` shows `dmarc=pass`, or `dkim=pass` / `spf=pass` for the From domain.
       - Only the topmost `Authentication-Results` header counts, because the receiving host adds it and lower ones can be forged.
+      - When the optional setting `imap_authserv_id` ("Trusted Authentication-Results server") is set, only headers whose authserv-id equals it count, and the topmost of those is used; if none matches, the sender is unverified. Test connection shows the authserv-id found on the newest message (ruling R11).
+      - Comments and quoted strings are removed before the header is read; a method counts only at the start of a clause, and `dmarc=pass` needs `header.from` aligned with the From domain.
       - A missing header means not verified.
    4. **Map it to `InboundEmailPayload`:**
       - from, subject, text, html and attachments, with sizes checked against the existing upload limits;
@@ -288,7 +290,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
   - It reads `EmailReferences` (`MimeMessageId`, `Ticket_Id`) and the Message-IDs in `EmailPosts`.
   - It maps the source ticket UUIDs to new ticket ids through `adimport`.
   - It loads the result into `ticket_email_references` with `source = 'answerdesk'`, normalized (angle brackets stripped, lower-cased), `ON CONFLICT DO NOTHING`.
-- **Run it** on the server once, after migration 020. The server has no Node, so use the docker shim the other steps use.
+- **Run it** on the server once, after migration 021. The server has no Node, so use the docker shim the other steps use.
 - **Unmatched rows.** Rows whose ticket wasn't imported, e.g. automated reports the importer skipped, are counted and dropped.
 - **Data handling.** The step runs over real data. Write and test it against the schema and a synthetic fixture, and report counts only.
 - **AnswerDesk's own outgoing Message-ID format** isn't known from the docs. If its notifications' Message-IDs weren't recorded in these tables, those replies fall back to opening a new ticket. The import step reports how many notification-type ids exist, so this can be judged.
@@ -353,7 +355,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
   - **Routes:** auth and triggers.
   - **Scheduler** `JOBS`.
 - **DB tests:**
-  - Migration 020: the mode backfill, the SMTP password moved to Vault, re-runnable.
+  - Migration 021: the mode backfill, the SMTP password moved to Vault, re-runnable.
   - The lease is exclusive.
   - RLS on the new tables.
 - **Importer step:** tested on a synthetic fixture, never on real rows.
@@ -363,12 +365,12 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 
 ## Rollout
 
-1. **Deploy** with migration 020. Production behaviour is unchanged: the inbound mode is `webhook` if inbound was on, `off` otherwise, and SMTP stays unconfigured.
+1. **Deploy** with migration 021. Production behaviour is unchanged: the inbound mode is `webhook` if inbound was on, `off` otherwise, and SMTP stays unconfigured.
 2. **AnswerDesk takeover**, when the owner decides. Document it in MIGRATION.md:
    1. Run the `email-refs` import step.
    2. Configure and verify SMTP in Admin › Email. This lifts the "keep production SMTP unconfigured" rule, so it's the owner's call.
-   3. Stop AnswerDesk from reading the mailbox, then note the date of the last mail AnswerDesk handled.
-   4. Switch incoming to IMAP with "Unprocessed mail received since" that date, and run Test connection, then Check now.
+   3. Stop AnswerDesk from reading the mailbox. The start date is the date of the AnswerDesk export the import was made from (Goal 5). Check whether AnswerDesk leaves handled mail in INBOX: if AnswerDesk moved handled mail out of INBOX, move mail received since the export date back to INBOX before switching on.
+   4. Switch incoming to IMAP with "Unprocessed mail received since" the export date, and run Test connection, then Check now. Mail whose own Message-ID is in `ticket_email_references` was already imported and is accepted without a new ticket or post (ruling R12).
 3. **Release notes:** the Inbound Email page moved; IMAP mode; the SMTP password now kept in Vault.
 
 ## Builder decisions (calls made in this design, not by the owner)

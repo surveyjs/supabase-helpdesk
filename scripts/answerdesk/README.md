@@ -150,6 +150,36 @@ PKG=/path/to/answerdesk-migration WORK=/path/to/work DB_CONTAINER=supabase-db \
 `fix-notes.sql` turns those posts into internal notes in one transaction. It prints how many were
 converted. Running it again converts nothing more.
 
+## Email Message-IDs (reply threading)
+
+Customers reply to old AnswerDesk emails, and those replies carry AnswerDesk Message-IDs in
+`In-Reply-To` and `References`. `email-refs` imports those IDs into `ticket_email_references`
+(migration 020), so the built-in mailbox threads such replies onto the imported ticket. Run it
+once after migration 020, on the machine with the export package and the DB container:
+
+```bash
+PKG=/path/to/answerdesk-migration WORK=/path/to/work DB_CONTAINER=supabase-db \
+  scripts/answerdesk/import.sh email-refs
+```
+
+`email-refs.mjs` reads `EmailReferences` and `EmailPosts` (through each post's ticket) and writes
+`$WORK/email_refs.tsv`. `email-refs.sql` loads it with `\copy` and inserts through
+`adimport.ticket_map`, in one transaction. The first ticket wins for a repeated Message-ID, and
+running it again adds nothing. It prints counts only, never Message-IDs or ticket ids.
+
+`import.sh test-email-refs` checks `email-refs.sql` on synthetic data and rolls back. It defaults
+to the local stack (`supabase_db_helpdesk`), refuses `supabase-*` containers, and refuses to run
+if an `adimport` schema already exists.
+
+### Taking over the mailbox
+
+1. Run `email-refs`.
+2. Configure and verify SMTP. This is the owner's call: it lifts the "production SMTP stays
+   unconfigured" rule above.
+3. Stop AnswerDesk reading the mailbox, and note the date of its last handled mail.
+4. Switch Admin > Email to IMAP with "Unprocessed mail received since" that date.
+5. Run Test connection, then Check now.
+
 ## Other tools
 
 - `stats.mjs <pkg>` prints aggregate counts and value distributions for the source tables.

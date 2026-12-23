@@ -7,7 +7,7 @@ import {
   type ImapSettings, type InboundMode,
 } from '@/lib/email/settings';
 import { supabaseMailboxStore } from '@/lib/email/inbound/mailbox-state';
-import { testImap } from '@/lib/email/inbound/imap-client';
+import { testImap, type NewestMessageAuth } from '@/lib/email/inbound/imap-client';
 import { runMailboxCheck } from '@/lib/email/inbound/imap-fetch';
 
 export type MailboxStatus = {
@@ -17,6 +17,9 @@ export type MailboxStatus = {
 type ActionResult = { message?: string; error?: string };
 
 const EMAIL_LIKE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** An authserv-id is one token (usually a host name): no spaces, separators, comments or quotes. */
+const AUTHSERV_ID = /^[^\s;()"\\]*$/;
+const NOT_STARTED = 'Choose where to start reading: save the incoming mail settings again.';
 
 function text(formData: FormData, name: string): string {
   const v = formData.get(name);
@@ -37,6 +40,10 @@ function parseImapForm(formData: FormData): { imap: ImapSettings } | { error: st
   const fetchMode = text(formData, 'imap_fetch_mode') || 'poll';
   if (fetchMode !== 'poll' && fetchMode !== 'idle') return { error: 'Fetch mode must be poll or idle.' };
   const pollText = text(formData, 'imap_poll_seconds');
+  const authservId = text(formData, 'imap_authserv_id').toLowerCase();
+  if (!AUTHSERV_ID.test(authservId)) {
+    return { error: 'Trusted Authentication-Results server must be a single name, such as mx.example.com.' };
+  }
   return {
     imap: {
       host: text(formData, 'imap_host'),
@@ -48,6 +55,7 @@ function parseImapForm(formData: FormData): { imap: ImapSettings } | { error: st
       skippedFolder: text(formData, 'imap_skipped_folder') || 'HelpDesk/Skipped',
       fetchMode,
       pollSeconds: clampPollSeconds(pollText === '' ? NaN : Number(pollText)),
+      authservId,
     },
   };
 }
@@ -101,6 +109,7 @@ export async function saveIncomingMailSettings(formData: FormData): Promise<Acti
     imap_skipped_folder: imap.skippedFolder,
     imap_fetch_mode: imap.fetchMode,
     imap_poll_seconds: String(imap.pollSeconds),
+    imap_authserv_id: imap.authservId,
   };
 
   // Order matters: settings first, then the start point, then the password, so a failure
@@ -157,7 +166,26 @@ export async function testImapConnection(formData: FormData): Promise<ActionResu
   );
   if (!result.ok) return { error: result.error };
   const missing = result.missingFolders.length > 0 ? ` Will create: ${result.missingFolders.join(', ')}.` : '';
-  return { message: `Connected. ${result.messages} messages in ${imap.folder}.${missing}` };
+  return {
+    message: `Connected. ${result.messages} messages in ${imap.folder}.${missing}${authNote(result.newest, imap)}`,
+  };
+}
+
+/** What Test connection says about the Authentication-Results header staff verification relies on. */
+function authNote(newest: NewestMessageAuth, imap: Pick<ImapSettings, 'folder' | 'authservId'>): string {
+  let found = '';
+  if ('empty' in newest) found = ` ${imap.folder} is empty, so no Authentication-Results header could be read.`;
+  else if ('error' in newest) found = ` Could not read the newest message: ${newest.error}.`;
+  else if (newest.authservId === null) found = ' No Authentication-Results header found on the newest message.';
+  else found = ` Newest message: Authentication-Results added by ${newest.authservId}.`;
+
+  if (!imap.authservId) {
+    return `${found} No trusted server is set, so staff senders are verified by the topmost Authentication-Results header.`;
+  }
+  if ('authservId' in newest && newest.authservId && newest.authservId !== imap.authservId) {
+    return `${found} That is not the trusted server you entered (${imap.authservId}).`;
+  }
+  return found;
 }
 
 export async function checkMailboxNow(): Promise<ActionResult> {
@@ -167,6 +195,7 @@ export async function checkMailboxNow(): Promise<ActionResult> {
   if (r.status === 'skipped') {
     if (r.reason === 'busy') return { message: 'A check is already running.' };
     if (r.reason === 'off') return { error: 'Incoming mail is not set to IMAP.' };
+    if (r.reason === 'not_started') return { error: NOT_STARTED };
     return { error: 'The mailbox settings changed during the check. Try again.' };
   }
   if (r.baselined) return { message: 'Connected. Mail that arrives from now on will be read.' };

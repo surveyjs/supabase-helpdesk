@@ -11,6 +11,8 @@ import { mailboxFingerprint, type IncomingMailSettings } from '@/lib/email/setti
 import { runMailboxCheck, type MailboxDeps, RUN_BUDGET_MS } from '@/lib/email/inbound/imap-fetch';
 import type { MailboxState } from '@/lib/email/inbound/mailbox-state';
 import { memoryMailboxStore } from '../helpers/memory-mailbox-store';
+import { fakeSupabase } from '../helpers/fake-supabase';
+import { createServiceRoleClient } from '@/lib/supabase/server';
 
 const PROCESSED = 'HelpDesk/Processed';
 const SKIPPED = 'HelpDesk/Skipped';
@@ -23,7 +25,7 @@ function imapSettings(over: Partial<IncomingMailSettings['imap']> = {}, mode: In
     imap: {
       host: 'imap.example.com', port: 993, tls: true, username: 'help@example.com',
       folder: 'INBOX', processedFolder: PROCESSED, skippedFolder: SKIPPED,
-      fetchMode: 'poll', pollSeconds: 60, ...over,
+      fetchMode: 'poll', pollSeconds: 60, authservId: '', ...over,
     },
   };
 }
@@ -296,14 +298,29 @@ describe('runMailboxCheck', () => {
     expect(setStart).not.toHaveBeenCalled();
   });
 
-  it('a new mailbox fingerprint asks for a fresh start', async () => {
+  it('a mailbox without a stored start is not read, and the run never chooses one (I3)', async () => {
+    // Another mailbox's start is stored (the admin's save of this one did not store its start).
     const t = setup({ state: { fingerprint: 'old-mailbox', uidValidity: 1, nextUid: 1, startMode: 'since', startSince: '2026-01-01' } });
     const setStart = vi.spyOn(t.store, 'setStart');
     t.add(1); t.add(2);
-    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', baselined: true, processed: 0 });
-    expect(setStart).toHaveBeenCalledWith(FP, 'now', null);
-    expect(t.store.state).toMatchObject({ fingerprint: FP, startMode: 'now', uidValidity: 1, nextUid: 3 });
+    expect(await runMailboxCheck('manual', t.deps)).toEqual({ status: 'skipped', reason: 'not_started' });
+    expect(setStart).not.toHaveBeenCalled();
+    expect(t.deps.connect).not.toHaveBeenCalled();
+    expect(t.store.state).toMatchObject({ fingerprint: 'old-mailbox', startMode: 'since', startSince: '2026-01-01' });
+    expect(t.store.leaseOwner).toBeNull();
     expect(t.process).not.toHaveBeenCalled();
+
+    // No stored fingerprint at all: the same.
+    const u = setup({ state: { fingerprint: null, uidValidity: null, nextUid: null } });
+    const setStartU = vi.spyOn(u.store, 'setStart');
+    u.add(1);
+    expect(await runMailboxCheck('schedule', u.deps)).toEqual({ status: 'skipped', reason: 'not_started' });
+    expect(setStartU).not.toHaveBeenCalled();
+    expect(u.deps.connect).not.toHaveBeenCalled();
+
+    // Once the admin's save stores the start, the next run positions itself.
+    await u.store.setStart(FP, 'since', '2026-01-01');
+    expect(await runMailboxCheck('manual', u.deps)).toMatchObject({ status: 'ok', processed: 1 });
   });
 
   it('failure rows of a previous mailbox are never retried in a new one', async () => {
@@ -569,5 +586,58 @@ describe('runMailboxCheck', () => {
     u.store.setPosition = vi.fn(async () => { throw new Error('db gone'); });
     expect(await runMailboxCheck('manual', u.deps)).toEqual({ status: 'error', error: 'db gone' });
     expect(u.store.leaseOwner).toBeNull();
+  });
+});
+
+describe('runMailboxCheck: sender check and error handling', () => {
+  const twoHeaders = 'Authentication-Results: forged.host; dmarc=pass header.from=example.org\r\n' +
+    'Authentication-Results: mx.example.com; spf=none';
+
+  it('passes the trusted authserv-id to the sender check (R11)', async () => {
+    const t = setup({ settings: imapSettings({ authservId: 'mx.example.com' }) });
+    t.add(1, mail(1, { headers: twoHeaders }));
+    await runMailboxCheck('manual', t.deps);
+    expect(t.payloads[0].senderVerified).toBe(false);
+
+    const u = setup();
+    u.add(1, mail(1, { headers: twoHeaders }));
+    await runMailboxCheck('manual', u.deps);
+    expect(u.payloads[0].senderVerified).toBe(true);
+  });
+
+  it('skips dmarc=fail only from the trusted server', async () => {
+    const forgedFail = 'Authentication-Results: forged.host; dmarc=fail header.from=example.org\r\n' +
+      'Authentication-Results: mx.example.com; dmarc=pass header.from=example.org';
+    const t = setup({ settings: imapSettings({ authservId: 'mx.example.com' }) });
+    t.add(1, mail(1, { headers: forgedFail }));
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ processed: 1, skipped: 0 });
+    expect(t.payloads[0].senderVerified).toBe(true);
+  });
+
+  it.each(['StateLogout', 'NoMailboxSelected', 'ETHROTTLE', 'ClosedAfterConnectTLS'])(
+    'treats imapflow %s as a connection error, not a message failure (H3)',
+    async (code) => {
+      const t = setup();
+      t.add(1);
+      t.client.fetchSource = vi.fn(async () => { throw Object.assign(new Error('Command failed'), { code }); });
+      expect(await runMailboxCheck('manual', t.deps)).toEqual({ status: 'error', error: 'Command failed' });
+      expect(t.store.failureRows.size).toBe(0);
+      expect(t.inbox()).toEqual([1]);
+    },
+  );
+
+  it('fails the run when the SMTP sender cannot be read for the loop guard (H9)', async () => {
+    const fake = fakeSupabase((q) => (q.table === 'email_config'
+      ? { data: null, error: { message: 'email_config unavailable' } }
+      : { data: [] }));
+    vi.mocked(createServiceRoleClient).mockReturnValue(fake.client as never);
+    const t = setup();
+    t.add(1);
+    delete t.deps.ownAddresses;
+    const r = await runMailboxCheck('manual', t.deps);
+    expect(r).toMatchObject({ status: 'error' });
+    expect((r as { error: string }).error).toContain('email_config unavailable');
+    expect(t.process).not.toHaveBeenCalled();
+    expect(t.inbox()).toEqual([1]);
   });
 });

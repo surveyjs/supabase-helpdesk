@@ -41,4 +41,24 @@ describe('mailboxStatusLines', () => {
         { text: 'UIDVALIDITY changed', tone: 'warning' },
       ]);
   });
+
+  it('asks for a start choice when no start point is stored for the saved mailbox (I3)', () => {
+    const at = '2026-12-20T12:01:00.000Z';
+    expect(mailboxStatusLines({ ...base, lastCheckAt: at, lastSuccessAt: at, lastNewCount: 0 }, fmt, { needsStart: true }))
+      .toEqual([
+        { text: 'Last check 12:01 · 0 new · OK', tone: 'ok' },
+        { text: 'Choose where to start reading: save the incoming mail settings again.', tone: 'warning' },
+      ]);
+    expect(mailboxStatusLines(base, fmt, { needsStart: true })).toEqual([
+      { text: 'Not checked yet', tone: 'neutral' },
+      { text: 'Choose where to start reading: save the incoming mail settings again.', tone: 'warning' },
+    ]);
+  });
+
+  it('says staff verification trusts the topmost header when no trusted server is set (R11)', () => {
+    expect(mailboxStatusLines(base, fmt, { trustsTopmost: true })).toEqual([
+      { text: 'Not checked yet', tone: 'neutral' },
+      { text: 'Staff senders are verified by the topmost Authentication-Results header (no trusted server set).', tone: 'neutral' },
+    ]);
+  });
 });

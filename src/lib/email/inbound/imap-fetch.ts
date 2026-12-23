@@ -18,7 +18,7 @@ import { fallbackMessageId, headerView, toPayload } from './to-payload';
 
 export type CheckTrigger = 'schedule' | 'push' | 'manual';
 export type CheckResult =
-  | { status: 'skipped'; reason: 'off' | 'not_due' | 'busy' | 'changed' }
+  | { status: 'skipped'; reason: 'off' | 'not_due' | 'busy' | 'changed' | 'not_started' }
   | { status: 'ok'; baselined: boolean; processed: number; skipped: number; failed: number }
   | { status: 'error'; error: string };
 
@@ -34,10 +34,12 @@ export type MailboxDeps = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function defaultOwnAddresses(): Promise<string[]> {
-  const [settings, { data }] = await Promise.all([
+  const [settings, { data, error }] = await Promise.all([
     getIncomingMailSettings(),
     createServiceRoleClient().from('email_config').select('sender_email').limit(1).maybeSingle(),
   ]);
+  // Without the sender address our own notifications could come back in as tickets: fail the run.
+  if (error) throw new Error(`Failed to read the SMTP sender address: ${error.message}`);
   const sender = (data?.sender_email ?? '').trim();
   const list = [sender, supportAddress(settings, sender)].map((a) => a.trim().toLowerCase()).filter(Boolean);
   return [...new Set(list)];
@@ -63,8 +65,12 @@ const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v
 /** Thrown inside the run when the settings changed under it; ends the run without recording. */
 class SettingsChanged extends Error {}
 
+// imapflow's codes (ImapFlowErrorCode in imapflow/dist/esm/errors.js) plus Node's socket codes.
+// ETHROTTLE: imapflow already retried the server's rate limit; the next run tries again.
 const CONNECTION_CODES = new Set([
-  'NoConnection', 'EConnectionClosed', 'ETIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE',
+  'NoConnection', 'EConnectionClosed', 'StateLogout', 'ClosedAfterConnectText', 'ClosedAfterConnectTLS',
+  'NoMailboxSelected', 'ETHROTTLE', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT',
+  'ETIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE',
 ]);
 
 /** imapflow rejects with these when the connection is gone; anything else is about the message. */
@@ -107,11 +113,10 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
     const { imap } = current;
     const fp = mailboxFingerprint(imap);
 
-    let state = await store.read();
-    if (state.fingerprint !== fp) {
-      await store.setStart(fp, 'now', null);
-      state = await store.read();
-    }
+    // The start choice belongs to the admin's save (saveIncomingMailSettings); the run never
+    // writes it, so it cannot race with or pre-empt that choice. Until it is stored, nothing is read.
+    const state = await store.read();
+    if (state.fingerprint !== fp) return { status: 'skipped', reason: 'not_started' };
 
     const password = await deps.password();
     if (!password) throw new Error('The IMAP password is not set');
@@ -195,12 +200,14 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
       let verdict: Classification = { action: 'skip', reason: 'no_sender' };
       try {
         const parsed = await deps.parse(await mailbox.fetchSource(uid));
-        payload = toPayload(parsed, { fallbackMessageId: fallbackMessageId(uidValidity, uid) });
+        payload = toPayload(parsed, {
+          fallbackMessageId: fallbackMessageId(uidValidity, uid), authservId: imap.authservId,
+        });
         if (payload) {
           const headers = headerView(parsed);
           verdict = classifyInbound(
             { headers, from: payload.from, contentType: first(headers.get('content-type')) },
-            { ownAddresses: own },
+            { ownAddresses: own, authservId: imap.authservId },
           );
         }
       } catch (err) {

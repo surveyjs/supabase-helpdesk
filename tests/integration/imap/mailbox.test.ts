@@ -27,7 +27,7 @@ const settings: IncomingMailSettings = {
   imap: {
     host: HOST, port: IMAP_PORT, tls: false, username: USER,
     folder: 'INBOX', processedFolder: 'HelpDesk/Processed', skippedFolder: 'HelpDesk/Skipped',
-    fetchMode: 'poll', pollSeconds: 60,
+    fetchMode: 'poll', pollSeconds: 60, authservId: '',
   },
 };
 
@@ -73,7 +73,8 @@ describe.skipIf(process.env.IMAP_IT !== '1')('real IMAP server (GreenMail)', () 
       ownAddresses: async () => [ADDRESS],
     };
 
-    // 1. Empty INBOX: first check only baselines.
+    // 1. The admin's save stores the start choice (the run never does); empty INBOX: first check only baselines.
+    await store.setStart(mailboxFingerprint(settings.imap), 'now', null);
     expect(await count('INBOX')).toBe(0);
     expect(await runMailboxCheck('manual', deps)).toEqual({
       status: 'ok', baselined: true, processed: 0, skipped: 0, failed: 0,
@@ -90,7 +91,7 @@ describe.skipIf(process.env.IMAP_IT !== '1')('real IMAP server (GreenMail)', () 
     expect(await count('HelpDesk/Processed')).toBe(1);
     expect(await count('HelpDesk/Skipped')).toBe(1);
 
-    // 3. IDLE watcher: new mail leads to one push POST.
+    // 3. IDLE watcher: one push on connect, then new mail leads to one more push POST.
     const posts: string[] = [];
     const fetchImpl = async (input: unknown, init?: { method?: string }) => {
       const url = String(input);
@@ -113,10 +114,14 @@ describe.skipIf(process.env.IMAP_IT !== '1')('real IMAP server (GreenMail)', () 
     try {
       await waitFor(() => logs.some((l) => l.includes('connected')), 5000);
       expect(logs.join('\n')).toContain('connected, waiting for mail');
+      await waitFor(() => posts.length > 0, 2000);
+      expect(posts).toEqual(['http://app.test/api/cron/inbound-email?trigger=push']); // the push on connect
       await new Promise((r) => setTimeout(r, 2000)); // let the connection enter IDLE
       await deliver('Pushed mail');
-      await waitFor(() => posts.length > 0, 5000);
-      expect(posts).toEqual(['http://app.test/api/cron/inbound-email?trigger=push']);
+      await waitFor(() => posts.length > 1, 5000);
+      expect(posts).toEqual([
+        'http://app.test/api/cron/inbound-email?trigger=push', 'http://app.test/api/cron/inbound-email?trigger=push',
+      ]);
     } finally {
       await watcher.stop();
     }

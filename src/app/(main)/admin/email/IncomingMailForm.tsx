@@ -85,7 +85,12 @@ export function IncomingMailForm({
     });
   };
 
-  const statusLines = mailboxStatusLines(status, (iso) => new Date(iso).toLocaleString());
+  // Hints follow the saved settings (the status is about the saved mailbox, not the form as typed).
+  const savedImap = data.inbound_mode === 'imap';
+  const statusLines = mailboxStatusLines(status, (iso) => new Date(iso).toLocaleString(), {
+    needsStart: savedImap && data.stored_mailbox_started !== true,
+    trustsTopmost: savedImap && !String(data.imap_authserv_id ?? '').trim(),
+  });
   const imapMode = current.inbound_mode === 'imap';
 
   return (

@@ -29,7 +29,9 @@ INSERT INTO public.app_settings (key, value) VALUES
   ('imap_processed_folder', 'HelpDesk/Processed'),
   ('imap_skipped_folder', 'HelpDesk/Skipped'),
   ('imap_fetch_mode', 'poll'),
-  ('imap_poll_seconds', '60')
+  ('imap_poll_seconds', '60'),
+  -- Trusted Authentication-Results server (authserv-id); empty = trust the topmost header.
+  ('imap_authserv_id', '')
 ON CONFLICT (key) DO NOTHING;
 
 DELETE FROM public.app_settings WHERE key = 'inbound_email_enabled';
@@ -76,6 +78,10 @@ CREATE TABLE IF NOT EXISTS public.ticket_email_references (
   ticket_id BIGINT NOT NULL REFERENCES public.tickets(id) ON DELETE CASCADE,
   source TEXT NOT NULL DEFAULT 'answerdesk'
 );
+
+-- ON DELETE CASCADE from tickets scans this table by ticket_id.
+CREATE INDEX IF NOT EXISTS ticket_email_references_ticket_id_idx
+  ON public.ticket_email_references(ticket_id);
 
 ALTER TABLE public.inbound_mailbox_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.inbound_mailbox_failures ENABLE ROW LEVEL SECURITY;

@@ -1,4 +1,5 @@
 import { ImapFlow } from 'imapflow';
+import { authservIdOf } from './sender-auth';
 
 export interface MailboxClient {
   open(folder: string): Promise<{ uidValidity: number; uidNext: number }>;
@@ -42,11 +43,22 @@ function isAlreadyExists(err: unknown): boolean {
     || /already ?exists/i.test(`${e?.message ?? ''} ${e?.responseText ?? ''}`);
 }
 
+/**
+ * TLS settings for imapflow: implicit TLS on 993; on any other port "Use TLS" means STARTTLS
+ * is required (imapflow's default would fall back to plain text if the server does not offer
+ * it); TLS off never upgrades. Mirrored in src/lib/deploy/inbound-watcher.mjs.
+ */
+export function tlsOptions(login: Pick<ImapLogin, 'port' | 'tls'>): { secure: boolean; doSTARTTLS?: boolean } {
+  if (!login.tls) return { secure: false, doSTARTTLS: false };
+  if (login.port === 993) return { secure: true };
+  return { secure: false, doSTARTTLS: true };
+}
+
 async function connectRaw(login: ImapLogin): Promise<{ client: ImapFlow; delimiter: string }> {
   const client = new ImapFlow({
     host: login.host,
     port: login.port,
-    secure: login.tls && login.port === 993,
+    ...tlsOptions(login),
     auth: { user: login.username, pass: login.password },
     logger: false,
     socketTimeout: 30_000,
@@ -111,15 +123,30 @@ export async function connectImap(login: ImapLogin): Promise<MailboxClient> {
   };
 }
 
+/** What Test connection found on the newest message of the read folder. */
+export type NewestMessageAuth = { empty: true } | { authservId: string | null } | { error: string };
+
+/** Authentication-Results values from a raw header block (unfolded, top to bottom). */
+function authResultsHeaders(raw: Buffer | undefined): string[] {
+  const text = (raw ?? Buffer.alloc(0)).toString('utf8').replace(/\r?\n[ \t]+/g, ' ');
+  return text.split(/\r?\n/)
+    .map((line) => /^authentication-results\s*:(.*)$/i.exec(line)?.[1]?.trim())
+    .filter((v): v is string => !!v);
+}
+
 export async function testImap(
   login: ImapLogin,
   folders: { folder: string; processed: string; skipped: string },
-): Promise<{ ok: true; messages: number; missingFolders: string[] } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; messages: number; missingFolders: string[]; newest: NewestMessageAuth }
+  | { ok: false; error: string }
+> {
   let raw: { client: ImapFlow; delimiter: string } | null = null;
   try {
     raw = await connectRaw(login);
     const { client, delimiter } = raw;
-    const box = await client.mailboxOpen(toServerPath(folders.folder, delimiter));
+    // Read-only (EXAMINE): Test connection never changes flags or the mailbox.
+    const box = await client.mailboxOpen(toServerPath(folders.folder, delimiter), { readOnly: true });
     const missingFolders: string[] = [];
     for (const f of [folders.processed, folders.skipped]) {
       try {
@@ -128,7 +155,20 @@ export async function testImap(
         missingFolders.push(f);
       }
     }
-    return { ok: true, messages: Number(box.exists), missingFolders };
+    const messages = Number(box.exists);
+    let newest: NewestMessageAuth;
+    if (messages === 0) {
+      newest = { empty: true };
+    } else {
+      try {
+        const msg = await client.fetchOne('*', { headers: ['authentication-results'] });
+        const values = authResultsHeaders(msg ? msg.headers : undefined);
+        newest = { authservId: authservIdOf({ get: () => (values.length > 0 ? values : undefined) }) };
+      } catch (err) {
+        newest = { error: humanError(err).message };
+      }
+    }
+    return { ok: true, messages, missingFolders, newest };
   } catch (err) {
     return { ok: false, error: humanError(err).message };
   } finally {

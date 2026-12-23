@@ -19,7 +19,7 @@ function settings(over: Partial<IncomingMailSettings> = {}, username = ''): Inco
   return {
     mode: 'off',
     replyToAddress: '',
-    imap: { host: '', port: 993, tls: true, username, folder: 'INBOX', processedFolder: 'p', skippedFolder: 's', fetchMode: 'poll', pollSeconds: 60 },
+    imap: { host: '', port: 993, tls: true, username, folder: 'INBOX', processedFolder: 'p', skippedFolder: 's', fetchMode: 'poll', pollSeconds: 60, authservId: '' },
     ...over,
   };
 }

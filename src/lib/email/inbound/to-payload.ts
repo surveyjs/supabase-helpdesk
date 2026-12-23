@@ -32,7 +32,7 @@ export function fallbackMessageId(uidValidity: number, uid: number): string {
 
 export function toPayload(
   parsed: ParsedMail,
-  opts: { fallbackMessageId: string; maxAttachmentBytes?: number },
+  opts: { fallbackMessageId: string; maxAttachmentBytes?: number; authservId?: string },
 ): InboundEmailPayload | null {
   const from = parsed.from?.value?.[0]?.address?.trim();
   if (!from) return null;
@@ -59,7 +59,7 @@ export function toPayload(
     messageId: parsed.messageId || opts.fallbackMessageId,
     inReplyTo: parsed.inReplyTo || undefined,
     references: Array.isArray(refs) ? refs : refs ? [refs] : [],
-    senderVerified: senderAuth(headerView(parsed), from).verified,
+    senderVerified: senderAuth(headerView(parsed), from, { authservId: opts.authservId }).verified,
     attachments,
   };
 }

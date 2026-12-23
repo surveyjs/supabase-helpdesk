@@ -99,6 +99,14 @@
           "visibleIf": "{inbound_mode} = 'imap' and {imap_fetch_mode} = 'poll'"
         },
         {
+          "type": "text",
+          "name": "imap_authserv_id",
+          "title": "Trusted Authentication-Results server",
+          "description": "Only Authentication-Results headers added by this server are trusted. Test connection shows the value found on the newest message.",
+          "placeholder": "mx.example.com",
+          "visibleIf": "{inbound_mode} = 'imap'"
+        },
+        {
           "type": "panel",
           "name": "start_choice",
           "visibleIf": "{inbound_mode} = 'imap' and ({stored_mailbox_started} <> true or {imap_host} <> {stored_imap_host} or {imap_port} <> {stored_imap_port} or {imap_username} <> {stored_imap_username} or {imap_folder} <> {stored_imap_folder})",

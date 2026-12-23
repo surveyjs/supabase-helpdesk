@@ -61,14 +61,6 @@ describe('toPayload', () => {
     expect(r.attachments![0]).toMatchObject({ filename: 's.txt', size: 5, content: small });
   });
 
-  it('sets senderVerified from Authentication-Results', async () => {
-    const mk = (ar: string) => parse(`${ar}From: ann@example.com\nSubject: S\n\nx\n`);
-    const ok = toPayload(await mk('Authentication-Results: mx.h.com; dmarc=pass header.from=example.com\n'), { fallbackMessageId: FB })!;
-    expect(ok.senderVerified).toBe(true);
-    const no = toPayload(await mk(''), { fallbackMessageId: FB })!;
-    expect(no.senderVerified).toBe(false);
-  });
-
   it('returns null without a From address', async () => {
     const p = await parse('Subject: S\n\nx\n');
     expect(toPayload(p, { fallbackMessageId: FB })).toBeNull();

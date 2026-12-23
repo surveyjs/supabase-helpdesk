@@ -6,7 +6,7 @@ import { renderTemplate } from '@/lib/email/templates';
 import { notifyTicketRecipients, notifyAgent } from '@/lib/email/notify';
 import { generateSlug } from '@/lib/utils/slug';
 import { sanitizeSvg } from '@/lib/utils/svg-sanitize';
-import { initializeSlaTimer, stopFirstResponseTimer, resumeSlaTimer } from '@/lib/utils/sla';
+import { initializeSlaTimer, resumeSlaTimer } from '@/lib/utils/sla';
 import { screenNewTicket } from '@/lib/spam-screen';
 import { cancelCsatSurvey } from '@/lib/utils/csat';
 import { stripEmailSignature, extractTicketIdFromSubject, normalizeMessageId } from '@/lib/utils/email-parser';
@@ -24,7 +24,6 @@ export type InboundEmailPayload = {
   messageId?: string;  // Message-ID header for idempotency
   inReplyTo?: string;
   references?: string[];
-  senderVerified?: boolean;
   attachments?: InboundAttachment[];
 };
 
@@ -396,10 +395,10 @@ async function handleInboundEmail(
     return { success: true };
   }
 
-  // Staff rights need a verified sender; `undefined` (webhook) keeps them.
+  // Incoming mail never gives agent rights (owner decision 2026-12-23): a sender address can
+  // be forged, so mail from an agent's or admin's address is handled like a customer's.
+  // Agents answer in the helpdesk.
   const isStaff = senderProfile.role === 'agent' || senderProfile.role === 'admin';
-  const isAgent = isStaff && payload.senderVerified !== false;
-  const unverifiedStaff = isStaff && payload.senderVerified === false;
 
   // -----------------------------------------------------------
   // Step 4: Determine if reply or new ticket
@@ -426,18 +425,16 @@ async function handleInboundEmail(
       supabase,
       ticketId,
       senderProfile,
-      isAgent,
       strippedBody,
       payload.attachments ?? [],
     );
     if (reply !== 'no_access') return reply;
-    // Unverified staff mail has customer rights: where it may not reply it opens a new
-    // ticket (spec: "Otherwise it opens a new ticket"); a customer's mail is discarded.
-    if (!unverifiedStaff) return { success: true };
+    // Where staff may not reply (a private ticket they are not part of) their mail opens a
+    // new ticket, so it is not lost; a customer's mail is discarded.
+    if (!isStaff) return { success: true };
     return await processAsNewTicket(
       supabase,
       senderProfile,
-      false,
       subject,
       strippedBody,
       payload.attachments ?? [],
@@ -449,7 +446,6 @@ async function handleInboundEmail(
     return await processAsNewTicket(
       supabase,
       senderProfile,
-      isAgent,
       subject,
       strippedBody,
       payload.attachments ?? [],
@@ -549,7 +545,6 @@ async function processAsReply(
   supabase: ReturnType<typeof createServiceRoleClient>,
   ticketId: number,
   sender: { id: string; role: string; is_blocked: boolean; display_name: string | null; email: string | null },
-  isAgent: boolean,
   body: string,
   attachments: InboundAttachment[],
 ): Promise<{ success: boolean; error?: string } | 'no_access'> {
@@ -564,10 +559,10 @@ async function processAsReply(
     return { success: true }; // Discard silently
   }
 
-  // Check if sender has permission (creator, assigned agent, follower, or teammate)
+  // Check if sender has permission (creator, follower, teammate, or a public ticket)
   const isCreator = ticket.creator_id === sender.id;
 
-  if (!isCreator && !isAgent) {
+  if (!isCreator) {
     // Check if user is a follower
     const { count: followerCount } = await supabase
       .from('ticket_followers')
@@ -603,14 +598,14 @@ async function processAsReply(
           .single();
 
         if (ticketAccess?.is_private) {
-          return 'no_access'; // the caller discards it, or opens a new ticket for unverified staff
+          return 'no_access'; // the caller discards it, or opens a new ticket for staff
         }
       }
     }
   }
 
-  // Check duplicate restriction for non-agents
-  if (!isAgent && ticket.duplicate_of_id) {
+  // Check duplicate restriction
+  if (ticket.duplicate_of_id) {
     await sendAutoReply(
       sender.email ?? '',
       'auto_reply_duplicate_ticket',
@@ -646,9 +641,9 @@ async function processAsReply(
       .eq('id', post.id);
   }
 
-  // Auto-transition status for non-agents
+  // Auto-transition status
   let autoReopened = false;
-  if (!isAgent && (ticket.status === 'closed' || ticket.status === 'pending')) {
+  if ((ticket.status === 'closed' || ticket.status === 'pending')) {
     const { error: statusError } = await supabase
       .from('tickets')
       .update({ status: 'open' })
@@ -677,35 +672,17 @@ async function processAsReply(
   // Notifications
   const placeholders = { authorName: sender.display_name ?? sender.email ?? '' };
 
-  if (isAgent) {
-    notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id, sender.id)
+  notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id)
+    .catch((err) => console.error('[notify]', err));
+
+  if (ticket.assigned_agent_id && ticket.assigned_agent_id !== sender.id) {
+    notifyAgent(ticket.assigned_agent_id, 'user_reply_to_agent', ticket.id, placeholders)
       .catch((err) => console.error('[notify]', err));
+  }
 
-    // Check if this is the first agent reply — stop first response timer
-    const { count: agentReplyCount } = await supabase
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticket.id)
-      .eq('post_type', 'post')
-      .eq('is_original', false)
-      .neq('author_id', ticket.creator_id);
-
-    if (agentReplyCount !== null && agentReplyCount <= 1) {
-      stopFirstResponseTimer(ticket.id).catch((err) => console.error('[sla]', err));
-    }
-  } else {
-    notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id)
+  if (autoReopened) {
+    notifyTicketRecipients(ticket.id, 'auto_reopen', placeholders, sender.id)
       .catch((err) => console.error('[notify]', err));
-
-    if (ticket.assigned_agent_id && ticket.assigned_agent_id !== sender.id) {
-      notifyAgent(ticket.assigned_agent_id, 'user_reply_to_agent', ticket.id, placeholders)
-        .catch((err) => console.error('[notify]', err));
-    }
-
-    if (autoReopened) {
-      notifyTicketRecipients(ticket.id, 'auto_reopen', placeholders, sender.id)
-        .catch((err) => console.error('[notify]', err));
-    }
   }
 
   return { success: true };
@@ -718,38 +695,35 @@ async function processAsReply(
 async function processAsNewTicket(
   supabase: ReturnType<typeof createServiceRoleClient>,
   sender: { id: string; role: string; is_blocked: boolean; display_name: string | null; email: string | null },
-  isAgent: boolean,
   subject: string,
   body: string,
   attachments: InboundAttachment[],
 ): Promise<{ success: boolean; error?: string }> {
-  // Rate limit check (agents exempt)
-  if (!isAgent) {
-    const { data: rateLimitSetting } = await supabase
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'ticket_creation_rate_limit')
-      .single();
+  // Rate limit check
+  const { data: rateLimitSetting } = await supabase
+    .from('app_settings')
+    .select('value')
+    .eq('key', 'ticket_creation_rate_limit')
+    .single();
 
-    const rateLimit = rateLimitSetting ? parseInt(rateLimitSetting.value, 10) : 10;
+  const rateLimit = rateLimitSetting ? parseInt(rateLimitSetting.value, 10) : 10;
 
-    if (rateLimit > 0) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-      const { count } = await supabase
-        .from('tickets')
-        .select('id', { count: 'exact', head: true })
-        .eq('creator_id', sender.id)
-        .gte('created_at', since);
+  if (rateLimit > 0) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { count } = await supabase
+      .from('tickets')
+      .select('id', { count: 'exact', head: true })
+      .eq('creator_id', sender.id)
+      .gte('created_at', since);
 
-      if (count !== null && count >= rateLimit) {
-        await sendAutoReply(
-          sender.email ?? '',
-          'auto_reply_rate_limit',
-          {},
-          'rate_limit',
-        );
-        return { success: true };
-      }
+    if (count !== null && count >= rateLimit) {
+      await sendAutoReply(
+        sender.email ?? '',
+        'auto_reply_rate_limit',
+        {},
+        'rate_limit',
+      );
+      return { success: true };
     }
   }
 
@@ -860,9 +834,7 @@ async function processAsNewTicket(
 
   // Spam screening (#28); a ticket closed as spam gets no SLA timer and no
   // notifications.
-  const spam = isAgent
-    ? { closedAsSpam: false }
-    : await screenNewTicket(ticket.id, sender.id, { email: sender.email ?? '', title, body });
+  const spam = await screenNewTicket(ticket.id, sender.id, { email: sender.email ?? '', title, body });
   if (spam.closedAsSpam) return { success: true };
 
   // Initialize SLA timer

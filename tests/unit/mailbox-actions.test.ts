@@ -27,7 +27,7 @@ vi.mock('@/lib/email/settings', async (orig) => ({
   setSecret: (...a: unknown[]) => setSecret(...a),
   getIncomingMailSettings: vi.fn(async () => ({
     mode: 'imap', replyToAddress: '',
-    imap: { host: 'h', port: 993, tls: true, username: 'u', folder: 'INBOX', processedFolder: 'P', skippedFolder: 'S', fetchMode: 'poll', pollSeconds: 60, authservId: '' },
+    imap: { host: 'h', port: 993, tls: true, username: 'u', folder: 'INBOX', processedFolder: 'P', skippedFolder: 'S', fetchMode: 'poll', pollSeconds: 60 },
   })),
   mailboxFingerprint: vi.fn(() => 'fp'),
 }));
@@ -85,18 +85,10 @@ describe('saveIncomingMailSettings', () => {
     await saveIncomingMailSettings(form({ imap_poll_seconds: '5' }));
     expect(updates.find((u) => u.key === 'imap_poll_seconds')?.value).toBe('30');
   });
-  it('saves the trusted Authentication-Results server, trimmed and lower-cased (R11)', async () => {
-    await saveIncomingMailSettings(form({ imap_authserv_id: '  MX.Example.com ' }));
-    expect(updates.find((u) => u.key === 'imap_authserv_id')?.value).toBe('mx.example.com');
-    updates.length = 0;
-    await saveIncomingMailSettings(form());
-    expect(updates.find((u) => u.key === 'imap_authserv_id')?.value).toBe('');
-  });
-  it('rejects a trusted server value with spaces or separators', async () => {
-    for (const v of ['mx example.com', 'mx.example.com;', '(mx)', '"mx"']) {
-      expect((await saveIncomingMailSettings(form({ imap_authserv_id: v }))).error).toMatch(/Authentication-Results/);
-    }
-    expect(updates).toHaveLength(0);
+  it('saves no trusted Authentication-Results server setting', async () => {
+    await saveIncomingMailSettings(form({ imap_authserv_id: 'mx.example.com' }));
+    expect(updates.length).toBeGreaterThan(0);
+    expect(updates.find((u) => u.key === 'imap_authserv_id')).toBeUndefined();
   });
   it('invalid port is rejected', async () => {
     for (const p of ['0', '70000', 'abc', '1.5']) {
@@ -196,37 +188,10 @@ describe('checkMailboxNow', () => {
 describe('testImapConnection', () => {
   it('uses the stored password when the field is blank', async () => {
     getSecret.mockResolvedValue('stored');
-    testImap.mockResolvedValue({ ok: true, messages: 4, missingFolders: ['HelpDesk/Processed'], newest: { authservId: 'mx.x.com' } });
-    const r = await testImapConnection(form({ imap_password: '', imap_authserv_id: 'mx.x.com' }));
+    testImap.mockResolvedValue({ ok: true, messages: 4, missingFolders: ['HelpDesk/Processed'] });
+    const r = await testImapConnection(form({ imap_password: '' }));
     expect(testImap.mock.calls[0][0].password).toBe('stored');
-    expect(r.message).toBe('Connected. 4 messages in INBOX. Will create: HelpDesk/Processed.'
-      + ' Newest message: Authentication-Results added by mx.x.com.');
-  });
-  it('reports the newest message\'s authserv-id and that the topmost header is trusted when none is set (R11)', async () => {
-    testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: 'mx.x.com' } });
-    const r = await testImapConnection(form());
-    expect(r.message).toBe('Connected. 2 messages in INBOX. Newest message: Authentication-Results added by mx.x.com.'
-      + ' No trusted server is set, so staff senders are verified by the topmost Authentication-Results header.');
-  });
-  it('says when the newest message has no Authentication-Results header, or the folder is empty', async () => {
-    testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: null } });
-    expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
-      .toBe('Connected. 2 messages in INBOX. No Authentication-Results header found on the newest message.');
-    testImap.mockResolvedValue({ ok: true, messages: 0, missingFolders: [], newest: { empty: true } });
-    expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
-      .toBe('Connected. 0 messages in INBOX. INBOX is empty, so no Authentication-Results header could be read.');
-  });
-  it('says when the newest message\'s header names no server', async () => {
-    testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: '' } });
-    expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
-      .toBe('Connected. 2 messages in INBOX. The newest message\'s Authentication-Results header names no server,'
-        + ' so it cannot match a trusted server.');
-  });
-  it('warns when the newest message was stamped by a different server than the trusted one', async () => {
-    testImap.mockResolvedValue({ ok: true, messages: 2, missingFolders: [], newest: { authservId: 'mx.other.com' } });
-    expect((await testImapConnection(form({ imap_authserv_id: 'mx.x.com' }))).message)
-      .toBe('Connected. 2 messages in INBOX. Newest message: Authentication-Results added by mx.other.com.'
-        + ' That is not the trusted server you entered (mx.x.com).');
+    expect(r.message).toBe('Connected. 4 messages in INBOX. Will create: HelpDesk/Processed.');
   });
   it('asks for a password when none exists', async () => {
     expect((await testImapConnection(form({ imap_password: '' }))).error).toBe('Enter the mailbox password.');

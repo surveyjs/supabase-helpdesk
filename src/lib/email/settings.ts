@@ -7,8 +7,6 @@ export type ImapSettings = {
   host: string; port: number; tls: boolean; username: string;
   folder: string; processedFolder: string; skippedFolder: string;
   fetchMode: FetchMode; pollSeconds: number;
-  /** Trusted Authentication-Results server (authserv-id); empty = trust the topmost header. */
-  authservId: string;
 };
 export type IncomingMailSettings = { mode: InboundMode; replyToAddress: string; imap: ImapSettings };
 
@@ -19,7 +17,6 @@ const SETTING_KEYS = [
   'inbound_email_mode', 'inbound_email_reply_to_address',
   'imap_host', 'imap_port', 'imap_tls', 'imap_username', 'imap_folder',
   'imap_processed_folder', 'imap_skipped_folder', 'imap_fetch_mode', 'imap_poll_seconds',
-  'imap_authserv_id',
 ];
 
 export function clampPollSeconds(n: number): number {
@@ -51,7 +48,6 @@ export function parseIncomingMailSettings(rows: { key: string; value: string }[]
       skippedFolder: str('imap_skipped_folder', 'HelpDesk/Skipped'),
       fetchMode: m.get('imap_fetch_mode') === 'idle' ? 'idle' : 'poll',
       pollSeconds: m.has('imap_poll_seconds') ? clampPollSeconds(Number(m.get('imap_poll_seconds'))) : POLL_SECONDS.default,
-      authservId: (m.get('imap_authserv_id') ?? '').trim(),
     },
   };
 }

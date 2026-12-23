@@ -13,8 +13,6 @@ const fake = vi.hoisted(() => ({
   mailboxes: new Set<string>(['INBOX']),
   createError: null as object | null,
   exists: 3,
-  headers: null as Buffer | null,
-  fetchOneError: null as Error | null,
 }));
 
 vi.mock('imapflow', () => {
@@ -33,10 +31,7 @@ vi.mock('imapflow', () => {
     });
     messageMove = vi.fn(async () => ({}));
     search = vi.fn(async () => fake.searchResult);
-    fetchOne = vi.fn(async (_seq: string, query: { headers?: unknown }) => {
-      if (fake.fetchOneError) throw fake.fetchOneError;
-      return query.headers ? { headers: fake.headers ?? Buffer.from('') } : { source: Buffer.from('raw') };
-    });
+    fetchOne = vi.fn(async () => ({ source: Buffer.from('raw') }));
     status = vi.fn(async (path: string) => {
       if (!fake.mailboxes.has(path)) throw new Error('nope');
       return {};
@@ -61,8 +56,6 @@ beforeEach(() => {
   fake.mailboxes = new Set(['INBOX']);
   fake.createError = null;
   fake.exists = 3;
-  fake.headers = null;
-  fake.fetchOneError = null;
 });
 
 describe('imap client adapter', () => {
@@ -117,37 +110,13 @@ describe('imap client adapter', () => {
     expect(await c.existingUids([4, 3, 5])).toEqual([3, 4]);
   });
 
-  it('testImap reports ok with message count and missing folders', async () => {
+  it('testImap reports ok with message count and missing folders, read-only, without reading mail', async () => {
     const r = await testImap(login, { folder: 'INBOX', processed: 'HelpDesk/Processed', skipped: 'HelpDesk/Skipped' });
-    expect(r).toEqual({
-      ok: true, messages: 3, missingFolders: ['HelpDesk/Processed', 'HelpDesk/Skipped'], newest: { authservId: null },
-    });
-    expect(fake.instances[0].logout).toHaveBeenCalled();
-  });
-
-  it('testImap reads the authserv-id of the newest message, read-only (R11)', async () => {
-    fake.headers = Buffer.from(
-      'Authentication-Results: (comment) MX.Example.com;\r\n dkim=pass header.d=x.com\r\n'
-      + 'Authentication-Results: other.host; spf=pass\r\n\r\n',
-    );
-    const r = await testImap(login, { folder: 'INBOX', processed: 'INBOX', skipped: 'INBOX' });
-    expect(r).toMatchObject({ ok: true, newest: { authservId: 'mx.example.com' } });
+    expect(r).toEqual({ ok: true, messages: 3, missingFolders: ['HelpDesk/Processed', 'HelpDesk/Skipped'] });
     const inst = fake.instances[0];
     expect(inst.mailboxOpen).toHaveBeenCalledWith('INBOX', { readOnly: true });
-    expect(inst.fetchOne).toHaveBeenCalledWith('*', { headers: ['authentication-results'] });
-  });
-
-  it('testImap says the folder is empty instead of fetching', async () => {
-    fake.exists = 0;
-    const r = await testImap(login, { folder: 'INBOX', processed: 'INBOX', skipped: 'INBOX' });
-    expect(r).toMatchObject({ ok: true, messages: 0, newest: { empty: true } });
-    expect(fake.instances[0].fetchOne).not.toHaveBeenCalled();
-  });
-
-  it('testImap still succeeds when the newest message cannot be read', async () => {
-    fake.fetchOneError = new Error('boom');
-    const r = await testImap(login, { folder: 'INBOX', processed: 'INBOX', skipped: 'INBOX' });
-    expect(r).toMatchObject({ ok: true, newest: { error: 'boom' } });
+    expect(inst.fetchOne).not.toHaveBeenCalled();
+    expect(inst.logout).toHaveBeenCalled();
   });
 
   it('requires STARTTLS when TLS is on and the port is not 993, and disables it when TLS is off (I2)', async () => {

@@ -25,7 +25,7 @@ function imapSettings(over: Partial<IncomingMailSettings['imap']> = {}, mode: In
     imap: {
       host: 'imap.example.com', port: 993, tls: true, username: 'help@example.com',
       folder: 'INBOX', processedFolder: PROCESSED, skippedFolder: SKIPPED,
-      fetchMode: 'poll', pollSeconds: 60, authservId: '', ...over,
+      fetchMode: 'poll', pollSeconds: 60, ...over,
     },
   };
 }
@@ -590,28 +590,21 @@ describe('runMailboxCheck', () => {
 });
 
 describe('runMailboxCheck: sender check and error handling', () => {
-  const twoHeaders = 'Authentication-Results: forged.host; dmarc=pass header.from=example.org\r\n' +
-    'Authentication-Results: mx.example.com; spf=none';
-
-  it('passes the trusted authserv-id to the sender check (R11)', async () => {
-    const t = setup({ settings: imapSettings({ authservId: 'mx.example.com' }) });
-    t.add(1, mail(1, { headers: twoHeaders }));
-    await runMailboxCheck('manual', t.deps);
-    expect(t.payloads[0].senderVerified).toBe(false);
-
-    const u = setup();
-    u.add(1, mail(1, { headers: twoHeaders }));
-    await runMailboxCheck('manual', u.deps);
-    expect(u.payloads[0].senderVerified).toBe(true);
+  it('skips dmarc=fail in the topmost Authentication-Results header only', async () => {
+    const t = setup();
+    t.add(1, mail(1, { headers: 'Authentication-Results: mx.example.com; dmarc=fail header.from=example.org' }));
+    t.add(2, mail(2, {
+      headers: 'Authentication-Results: mx.example.com; dmarc=pass header.from=example.org\r\n'
+        + 'Authentication-Results: forged.host; dmarc=fail header.from=example.org',
+    }));
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ processed: 1, skipped: 1 });
   });
 
-  it('skips dmarc=fail only from the trusted server', async () => {
-    const forgedFail = 'Authentication-Results: forged.host; dmarc=fail header.from=example.org\r\n' +
-      'Authentication-Results: mx.example.com; dmarc=pass header.from=example.org';
-    const t = setup({ settings: imapSettings({ authservId: 'mx.example.com' }) });
-    t.add(1, mail(1, { headers: forgedFail }));
-    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ processed: 1, skipped: 0 });
-    expect(t.payloads[0].senderVerified).toBe(true);
+  it('payloads carry no sender verification: mail always has customer rights', async () => {
+    const t = setup();
+    t.add(1, mail(1, { headers: 'Authentication-Results: mx.example.com; dmarc=pass header.from=example.org' }));
+    await runMailboxCheck('manual', t.deps);
+    expect(t.payloads[0]).not.toHaveProperty('senderVerified');
   });
 
   it.each(['StateLogout', 'NoMailboxSelected', 'ETHROTTLE', 'ClosedAfterConnectTLS'])(

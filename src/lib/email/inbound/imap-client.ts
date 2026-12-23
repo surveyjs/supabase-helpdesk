@@ -1,5 +1,4 @@
 import { ImapFlow } from 'imapflow';
-import { authservIdOf } from './sender-auth';
 
 export interface MailboxClient {
   open(folder: string): Promise<{ uidValidity: number; uidNext: number }>;
@@ -123,23 +122,11 @@ export async function connectImap(login: ImapLogin): Promise<MailboxClient> {
   };
 }
 
-/** What Test connection found on the newest message of the read folder. */
-/** authservId: null = no Authentication-Results header; '' = a header that names no server. */
-export type NewestMessageAuth = { empty: true } | { authservId: string | null } | { error: string };
-
-/** Authentication-Results values from a raw header block (unfolded, top to bottom). */
-function authResultsHeaders(raw: Buffer | undefined): string[] {
-  const text = (raw ?? Buffer.alloc(0)).toString('utf8').replace(/\r?\n[ \t]+/g, ' ');
-  return text.split(/\r?\n/)
-    .map((line) => /^authentication-results\s*:(.*)$/i.exec(line)?.[1]?.trim())
-    .filter((v): v is string => !!v);
-}
-
 export async function testImap(
   login: ImapLogin,
   folders: { folder: string; processed: string; skipped: string },
 ): Promise<
-  | { ok: true; messages: number; missingFolders: string[]; newest: NewestMessageAuth }
+  | { ok: true; messages: number; missingFolders: string[] }
   | { ok: false; error: string }
 > {
   let raw: { client: ImapFlow; delimiter: string } | null = null;
@@ -156,20 +143,7 @@ export async function testImap(
         missingFolders.push(f);
       }
     }
-    const messages = Number(box.exists);
-    let newest: NewestMessageAuth;
-    if (messages === 0) {
-      newest = { empty: true };
-    } else {
-      try {
-        const msg = await client.fetchOne('*', { headers: ['authentication-results'] });
-        const values = authResultsHeaders(msg ? msg.headers : undefined);
-        newest = { authservId: authservIdOf({ get: () => (values.length > 0 ? values : undefined) }) };
-      } catch (err) {
-        newest = { error: humanError(err).message };
-      }
-    }
-    return { ok: true, messages, missingFolders, newest };
+    return { ok: true, messages: Number(box.exists), missingFolders };
   } catch (err) {
     return { ok: false, error: humanError(err).message };
   } finally {

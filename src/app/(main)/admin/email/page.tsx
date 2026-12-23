@@ -50,7 +50,6 @@ export default async function AdminEmailPage() {
     imap_skipped_folder: imap.skippedFolder,
     imap_fetch_mode: imap.fetchMode,
     imap_poll_seconds: imap.pollSeconds,
-    imap_authserv_id: imap.authservId,
     start_mode: 'now',
     start_since: '',
     // Hidden values for the start choice: it shows while the typed mailbox differs from the one

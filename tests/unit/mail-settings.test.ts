@@ -24,12 +24,6 @@ describe('mail settings', () => {
     });
   });
 
-  it('parseIncomingMailSettings reads the trusted authserv-id, empty by default (R11)', () => {
-    expect(parseIncomingMailSettings([]).imap.authservId).toBe('');
-    expect(parseIncomingMailSettings([{ key: 'imap_authserv_id', value: ' mx.example.com ' }]).imap.authservId)
-      .toBe('mx.example.com');
-  });
-
   it('parseIncomingMailSettings treats an unknown mode as off', () => {
     expect(parseIncomingMailSettings([{ key: 'inbound_email_mode', value: 'bogus' }]).mode).toBe('off');
     expect(parseIncomingMailSettings([{ key: 'inbound_email_mode', value: 'imap' }]).mode).toBe('imap');

@@ -13,15 +13,10 @@ export function mailboxStatusLines(
   hints: {
     /** IMAP is saved but no start point is stored for that mailbox, so nothing is read. */
     needsStart?: boolean;
-    /** No trusted Authentication-Results server is set. */
-    trustsTopmost?: boolean;
   } = {},
 ): StatusLine[] {
   const extra: StatusLine[] = [];
   if (hints.needsStart) extra.push({ text: 'Choose where to start reading: save the incoming mail settings again.', tone: 'warning' });
-  if (hints.trustsTopmost) {
-    extra.push({ text: 'Staff senders are verified by the topmost Authentication-Results header (no trusted server set).', tone: 'neutral' });
-  }
   return [...checkLines(s, formatTime), ...extra];
 }
 

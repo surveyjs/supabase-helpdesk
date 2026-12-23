@@ -54,11 +54,4 @@ describe('mailboxStatusLines', () => {
       { text: 'Choose where to start reading: save the incoming mail settings again.', tone: 'warning' },
     ]);
   });
-
-  it('says staff verification trusts the topmost header when no trusted server is set (R11)', () => {
-    expect(mailboxStatusLines(base, fmt, { trustsTopmost: true })).toEqual([
-      { text: 'Not checked yet', tone: 'neutral' },
-      { text: 'Staff senders are verified by the topmost Authentication-Results header (no trusted server set).', tone: 'neutral' },
-    ]);
-  });
 });

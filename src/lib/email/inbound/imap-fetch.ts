@@ -200,14 +200,12 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
       let verdict: Classification = { action: 'skip', reason: 'no_sender' };
       try {
         const parsed = await deps.parse(await mailbox.fetchSource(uid));
-        payload = toPayload(parsed, {
-          fallbackMessageId: fallbackMessageId(uidValidity, uid), authservId: imap.authservId,
-        });
+        payload = toPayload(parsed, { fallbackMessageId: fallbackMessageId(uidValidity, uid) });
         if (payload) {
           const headers = headerView(parsed);
           verdict = classifyInbound(
             { headers, from: payload.from, contentType: first(headers.get('content-type')) },
-            { ownAddresses: own, authservId: imap.authservId },
+            { ownAddresses: own },
           );
         }
       } catch (err) {

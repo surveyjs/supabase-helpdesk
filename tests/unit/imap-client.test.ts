@@ -1,16 +1,19 @@
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, type Mock } from 'vitest';
+
+/** The parts of the fake ImapFlow instance the tests look at. */
+type FakeClient = { opts: unknown; mailboxCreate: Mock; messageMove: Mock; search: Mock; logout: Mock };
 
 const fake = vi.hoisted(() => ({
-  instances: [] as any[],
+  instances: [] as FakeClient[],
   connectError: null as Error | null,
   searchResult: [] as number[],
   mailboxes: new Set<string>(['INBOX']),
-  createError: null as any,
+  createError: null as object | null,
 }));
 
 vi.mock('imapflow', () => {
   class ImapFlow {
-    opts: any;
+    opts: unknown;
     connect = vi.fn(async () => {
       if (fake.connectError) throw fake.connectError;
     });
@@ -30,7 +33,7 @@ vi.mock('imapflow', () => {
       return {};
     });
     logout = vi.fn(async () => {});
-    constructor(opts: any) {
+    constructor(opts: unknown) {
       this.opts = opts;
       fake.instances.push(this);
     }

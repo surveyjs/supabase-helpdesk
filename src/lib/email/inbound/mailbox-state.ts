@@ -45,7 +45,7 @@ function fail(what: string, error: { message: string }): never {
   throw new Error(`Mailbox state ${what} failed: ${error.message}`);
 }
 
-/** Service-role store over inbound_mailbox_state / inbound_mailbox_failures (020); lease via its RPCs. */
+/** Service-role store over inbound_mailbox_state / inbound_mailbox_failures (021); lease via its RPCs. */
 export function supabaseMailboxStore(client: SupabaseClient = createServiceRoleClient()): MailboxStateStore {
   const updateState = async (what: string, values: Record<string, unknown>) => {
     const { error } = await client.from('inbound_mailbox_state').update(values).eq('id', 1);

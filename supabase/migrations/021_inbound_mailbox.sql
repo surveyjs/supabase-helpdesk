@@ -1,5 +1,5 @@
 -- ============================================================
--- 020 — Built-in inbound mailbox (IMAP), SMTP password in Vault
+-- 021 — Built-in inbound mailbox (IMAP), SMTP password in Vault
 -- ============================================================
 -- * inbound_email_mode ('off' | 'imap' | 'webhook') replaces the
 --   inbound_email_enabled flag; the old value is carried over.

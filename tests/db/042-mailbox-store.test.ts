@@ -4,7 +4,7 @@ import { createServiceRoleClient } from '../helpers/supabase';
 import { supabaseMailboxStore } from '@/lib/email/inbound/mailbox-state';
 import type { MailboxStateStore } from '@/lib/email/inbound/mailbox-state';
 
-// supabaseMailboxStore against the real 020 tables and lease RPCs.
+// supabaseMailboxStore against the real 021 tables and lease RPCs.
 // The dev DB is shared: the state row is restored and test failure rows removed afterwards.
 
 const TEST_UIDVALIDITY = 4_200_000_000 + Math.floor(Math.random() * 1_000_000);

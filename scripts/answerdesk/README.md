@@ -154,8 +154,8 @@ converted. Running it again converts nothing more.
 
 Customers reply to old AnswerDesk emails, and those replies carry AnswerDesk Message-IDs in
 `In-Reply-To` and `References`. `email-refs` imports those IDs into `ticket_email_references`
-(migration 020), so the built-in mailbox threads such replies onto the imported ticket. Run it
-once after migration 020, on the machine with the export package and the DB container:
+(migration 021), so the built-in mailbox threads such replies onto the imported ticket. Run it
+once after migration 021, on the machine with the export package and the DB container:
 
 ```bash
 PKG=/path/to/answerdesk-migration WORK=/path/to/work DB_CONTAINER=supabase-db \

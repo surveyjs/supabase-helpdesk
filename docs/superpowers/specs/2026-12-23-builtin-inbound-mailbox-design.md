@@ -290,7 +290,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
   - It reads `EmailReferences` (`MimeMessageId`, `Ticket_Id`) and the Message-IDs in `EmailPosts`.
   - It maps the source ticket UUIDs to new ticket ids through `adimport`.
   - It loads the result into `ticket_email_references` with `source = 'answerdesk'`, normalized (angle brackets stripped, lower-cased), `ON CONFLICT DO NOTHING`.
-- **Run it** on the server once, after migration 020. The server has no Node, so use the docker shim the other steps use.
+- **Run it** on the server once, after migration 021. The server has no Node, so use the docker shim the other steps use.
 - **Unmatched rows.** Rows whose ticket wasn't imported, e.g. automated reports the importer skipped, are counted and dropped.
 - **Data handling.** The step runs over real data. Write and test it against the schema and a synthetic fixture, and report counts only.
 - **AnswerDesk's own outgoing Message-ID format** isn't known from the docs. If its notifications' Message-IDs weren't recorded in these tables, those replies fall back to opening a new ticket. The import step reports how many notification-type ids exist, so this can be judged.
@@ -355,7 +355,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
   - **Routes:** auth and triggers.
   - **Scheduler** `JOBS`.
 - **DB tests:**
-  - Migration 020: the mode backfill, the SMTP password moved to Vault, re-runnable.
+  - Migration 021: the mode backfill, the SMTP password moved to Vault, re-runnable.
   - The lease is exclusive.
   - RLS on the new tables.
 - **Importer step:** tested on a synthetic fixture, never on real rows.
@@ -365,7 +365,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 
 ## Rollout
 
-1. **Deploy** with migration 020. Production behaviour is unchanged: the inbound mode is `webhook` if inbound was on, `off` otherwise, and SMTP stays unconfigured.
+1. **Deploy** with migration 021. Production behaviour is unchanged: the inbound mode is `webhook` if inbound was on, `off` otherwise, and SMTP stays unconfigured.
 2. **AnswerDesk takeover**, when the owner decides. Document it in MIGRATION.md:
    1. Run the `email-refs` import step.
    2. Configure and verify SMTP in Admin › Email. This lifts the "keep production SMTP unconfigured" rule, so it's the owner's call.

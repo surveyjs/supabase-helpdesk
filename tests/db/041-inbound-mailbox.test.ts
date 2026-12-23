@@ -2,7 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createAnonClient, createServiceRoleClient } from '../helpers/supabase';
 
-// Migration 020: inbound mailbox state, IMAP settings, SMTP password in Vault.
+// Migration 021: inbound mailbox state, IMAP settings, SMTP password in Vault.
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? 'http://127.0.0.1:54321';
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -37,7 +37,7 @@ afterAll(async () => {
   await svc.rpc('inbound_mailbox_release_lease', { p_owner: 'b' });
 });
 
-describe('inbound mailbox (020)', () => {
+describe('inbound mailbox (021)', () => {
   it('inbound_email_mode exists and is off, imap or webhook', async () => {
     expect(['off', 'imap', 'webhook']).toContain(await setting('inbound_email_mode'));
   });

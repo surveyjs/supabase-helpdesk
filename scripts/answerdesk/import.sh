@@ -8,7 +8,7 @@
 #   scripts/answerdesk/import.sh all       # prepare + upload + load
 #   scripts/answerdesk/import.sh relink    # rewrite cross-ticket references in imported posts
 #   scripts/answerdesk/import.sh fix-notes # make imported staff notes internal again (private-tasks#635)
-#   scripts/answerdesk/import.sh email-refs   # import AnswerDesk Message-IDs so replies to old mail thread (run once after migration 020)
+#   scripts/answerdesk/import.sh email-refs   # import AnswerDesk Message-IDs so replies to old mail thread (run once after migration 021)
 #   scripts/answerdesk/import.sh test-relink  # self-test of relink.sql on synthetic data (rolled back)
 #   scripts/answerdesk/import.sh test-email-refs  # self-test of email-refs.sql on synthetic data (rolled back)
 #   scripts/answerdesk/import.sh status    # what is imported so far

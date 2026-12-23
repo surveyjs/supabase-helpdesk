@@ -1,4 +1,4 @@
--- Loads AnswerDesk Message-IDs into ticket_email_references (migration 020) so
+-- Loads AnswerDesk Message-IDs into ticket_email_references (migration 021) so
 -- replies to old AnswerDesk mail thread onto the imported ticket. Run as superuser
 -- by `import.sh email-refs` (and `test-email-refs`), which supply the transaction
 -- and copy email_refs.tsv to /tmp/adimport first. Needs adimport.ticket_map.

@@ -87,6 +87,14 @@ describe('inbound mailbox (020)', () => {
     }
     const { error } = await user.rpc('inbound_mailbox_try_lease', { p_owner: 'x', p_seconds: 1 });
     expect(error).not.toBeNull();
+
+    const anon = createAnonClient();
+    const t = await anon.rpc('inbound_mailbox_try_lease', { p_owner: 'x', p_seconds: 1 });
+    expect(t.error).not.toBeNull();
+    const r = await anon.rpc('inbound_mailbox_release_lease', { p_owner: 'x' });
+    expect(r.error).not.toBeNull();
+    const r2 = await user.rpc('inbound_mailbox_release_lease', { p_owner: 'x' });
+    expect(r2.error).not.toBeNull();
   });
 
   it('ticket_email_references rows cascade with their ticket', async () => {

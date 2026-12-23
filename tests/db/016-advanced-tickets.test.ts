@@ -110,19 +110,10 @@ beforeAll(async () => {
     });
   }
 
-  // Add extra posts on merge source
-  await svc.from('posts').insert({
-    ticket_id: ticketC,
-    author_id: AGENT_ID,
-    body: 'Agent reply on merge source',
-    post_type: 'post',
-  });
-
-  // Add followers on merge source
-  await svc.from('ticket_followers').upsert(
-    { ticket_id: ticketC, user_id: AGENT_ID },
-    { onConflict: 'ticket_id,user_id' },
-  );
+  const { error: legacyLinkError } = await svc.from('tickets')
+    .update({ merged_into_id: ticketD, status: 'closed' })
+    .eq('id', ticketC);
+  if (legacyLinkError) throw legacyLinkError;
 }, 30000);
 
 afterAll(async () => {
@@ -293,174 +284,18 @@ describe('Advanced Tickets — Mark as Duplicate', () => {
   });
 });
 
-describe('Advanced Tickets — Merge', () => {
-  it('agent can merge source into target', async () => {
-    const _agent = await clientForUser('adv-agent@test.local');
-
-    // Count posts on source and target
-    const { count: sourcePostsBefore } = await svc
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticketC);
-
-    const { count: targetPostsBefore } = await svc
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticketD);
-
-    expect(sourcePostsBefore).toBeGreaterThan(0);
-
-    // Move posts: clear is_original on source
-    await svc
-      .from('posts')
-      .update({ is_original: false })
-      .eq('ticket_id', ticketC)
-      .eq('is_original', true);
-
-    // Move posts from source to target
-    await svc
-      .from('posts')
-      .update({ ticket_id: ticketD })
-      .eq('ticket_id', ticketC);
-
-    // Consolidate followers
-    const { data: sourceFollowers } = await svc
-      .from('ticket_followers')
-      .select('user_id')
-      .eq('ticket_id', ticketC);
-
-    if (sourceFollowers && sourceFollowers.length > 0) {
-      for (const f of sourceFollowers) {
-        await svc.from('ticket_followers').upsert(
-          { ticket_id: ticketD, user_id: f.user_id },
-          { onConflict: 'ticket_id,user_id' },
-        );
-      }
-    }
-
-    // Source owner becomes follower of target
-    await svc.from('ticket_followers').upsert(
-      { ticket_id: ticketD, user_id: USER_ID },
-      { onConflict: 'ticket_id,user_id' },
-    );
-
-    // Delete source followers
-    await svc.from('ticket_followers').delete().eq('ticket_id', ticketC);
-
-    // Close and mark source
-    await svc
-      .from('tickets')
-      .update({ merged_into_id: ticketD, status: 'closed' })
-      .eq('id', ticketC);
-
-    // Insert merge post on source
-    await svc.from('posts').insert({
-      ticket_id: ticketC,
-      author_id: AGENT_ID,
-      body: `This ticket has been merged into [#${ticketD}](/tickets/${ticketD}/redirect).`,
-      post_type: 'post',
-    });
-
-    // Activity logs
-    await svc.from('activity_log').insert({
-      ticket_id: ticketD,
+describe('Advanced Tickets — Retired Merge', () => {
+  it('no longer exposes the merge operation', async () => {
+    const { error } = await svc.rpc('merge_ticket_group', {
+      primary_id: ticketD,
+      secondary_ids: [],
       actor_id: AGENT_ID,
-      action: 'merged_from',
-      details: { source_ticket_id: ticketC },
-    });
-    await svc.from('activity_log').insert({
-      ticket_id: ticketC,
-      actor_id: AGENT_ID,
-      action: 'merged_into',
-      details: { target_ticket_id: ticketD },
+      merge_note: '',
+      public_note: false,
+      include_recipients: false,
     });
 
-    // Verify posts moved
-    const { count: sourcePostsAfter } = await svc
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticketC);
-
-    const { count: targetPostsAfter } = await svc
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticketD);
-
-    expect(sourcePostsAfter).toBe(1); // Only merge post remains on source
-    expect(targetPostsAfter).toBe((targetPostsBefore ?? 0) + (sourcePostsBefore ?? 0));
-
-    // Verify source ticket is merged and closed
-    const { data: source } = await svc
-      .from('tickets')
-      .select('merged_into_id, status')
-      .eq('id', ticketC)
-      .single();
-
-    expect(source?.merged_into_id).toBe(ticketD);
-    expect(source?.status).toBe('closed');
-
-    // Verify followers transferred
-    const { data: targetFollowers } = await svc
-      .from('ticket_followers')
-      .select('user_id')
-      .eq('ticket_id', ticketD);
-
-    const followerIds = targetFollowers?.map((f) => f.user_id) ?? [];
-    expect(followerIds).toContain(AGENT_ID);
-    expect(followerIds).toContain(USER_ID);
-
-    // Verify source has no followers
-    const { count: sourceFollowerCount } = await svc
-      .from('ticket_followers')
-      .select('user_id', { count: 'exact', head: true })
-      .eq('ticket_id', ticketC);
-
-    expect(sourceFollowerCount).toBe(0);
-  });
-
-  it('source original post is_original set to false after merge', async () => {
-    // After merge, source posts moved to target
-    // The originally-is_original post from source should be false
-    const { data: movedOriginal } = await svc
-      .from('posts')
-      .select('is_original')
-      .eq('ticket_id', ticketD)
-      .eq('body', `Original post for ticket ${ticketC}`)
-      .single();
-
-    expect(movedOriginal?.is_original).toBe(false);
-  });
-
-  it('activity log entries on both source and target', async () => {
-    const { data: targetLogs } = await svc
-      .from('activity_log')
-      .select('action, details')
-      .eq('ticket_id', ticketD)
-      .eq('action', 'merged_from');
-
-    expect(targetLogs!.length).toBeGreaterThanOrEqual(1);
-    expect((targetLogs![0].details as Record<string, unknown>).source_ticket_id).toBe(ticketC);
-
-    const { data: sourceLogs } = await svc
-      .from('activity_log')
-      .select('action, details')
-      .eq('ticket_id', ticketC)
-      .eq('action', 'merged_into');
-
-    expect(sourceLogs!.length).toBeGreaterThanOrEqual(1);
-    expect((sourceLogs![0].details as Record<string, unknown>).target_ticket_id).toBe(ticketD);
-  });
-
-  it('cannot merge into a ticket that is already merged (stub)', async () => {
-    // ticketC is now merged — verify it has merged_into_id set
-    const { data: ticket } = await svc
-      .from('tickets')
-      .select('merged_into_id')
-      .eq('id', ticketC)
-      .single();
-
-    expect(ticket?.merged_into_id).toBe(ticketD);
-    // Business logic prevents merging into a stub — verified by service guard
+    expect(error?.code).toBe('PGRST202');
   });
 });
 
@@ -759,12 +594,12 @@ describe('Advanced Tickets — Notification Template', () => {
     expect(tpl?.body).toContain('{{actorName}}');
   });
 
-  it('merge and duplicate templates exist', async () => {
+  it('the duplicate template exists', async () => {
     const { data: templates } = await svc
       .from('notification_templates')
       .select('event_type')
-      .in('event_type', ['duplicate_post', 'merge_post', 'merge_banner']);
+      .eq('event_type', 'duplicate_post');
 
-    expect(templates!.length).toBe(3);
+    expect(templates).toEqual([{ event_type: 'duplicate_post' }]);
   });
 });

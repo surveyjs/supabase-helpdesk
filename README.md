@@ -17,7 +17,7 @@ A full-featured customer-support ticket system built with **Next.js 16**, **Supa
 ### Agent Dashboard
 - Filterable/sortable paginated ticket list with saved views
 - Agent actions: assign, change status, priority, type, category, privacy
-- Mark as duplicate, merge tickets, bulk operations (close, assign, tag, delete)
+- Mark as duplicate, clone tickets, bulk operations (close, assign, tag, delete)
 - Personal stats panel (assigned, resolved, response time, CSAT, SLA)
 - Real-time updates via Supabase Realtime
 

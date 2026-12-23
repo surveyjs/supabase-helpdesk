@@ -186,7 +186,6 @@ test.describe('Ticket thread layout', () => {
     await page.goto(url);
     const btns = [
       page.getByRole('button', { name: 'Mark as Duplicate', exact: true }),
-      page.getByRole('button', { name: 'Merge into…', exact: true }),
       page.getByRole('button', { name: 'Clone', exact: true }),
     ];
     const actions = page.getByRole('region', { name: 'Actions', exact: true });
@@ -206,7 +205,7 @@ test.describe('Ticket thread layout', () => {
       expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     expect(bgs.size).toBe(1);
-    await expect(btns[1]).toHaveText('Merge into…');
+    await expect(actions.getByRole('button', { name: 'Merge into…', exact: true })).toHaveCount(0);
   });
 
   test('ticket notifications can be unsubscribed from and subscribed to again', async ({ page }) => {

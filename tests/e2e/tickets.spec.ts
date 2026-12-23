@@ -269,7 +269,7 @@ test.describe('Tickets', () => {
     }
   });
 
-  test('My Tickets keeps merged requests and only links to accessible destinations', async ({ page }) => {
+  test('My Tickets shows previously merged requests as Closed and only links to accessible destinations', async ({ page }) => {
     const svc = createServiceRoleClient();
     const { data: alice } = await svc.from('profiles').select('id').eq('email', 'alice@example.com').single();
     const { data: dave } = await svc.from('profiles').select('id').eq('email', 'dave@example.com').single();
@@ -305,7 +305,7 @@ test.describe('Tickets', () => {
       const myTickets = `/tickets?status=closed&q=${subject}`;
       await page.goto(myTickets);
       const visibleRow = page.getByRole('link', { name: new RegExp(visibleSource.title) });
-      await expect(visibleRow).toContainText('Merged');
+      await expect(visibleRow).toContainText('Closed');
       await visibleRow.click();
       const banner = page.getByTestId('merge-banner');
       const continueLink = banner.getByRole('link', { name: 'Continue the conversation' });
@@ -325,7 +325,7 @@ test.describe('Tickets', () => {
 
       await page.goto(myTickets);
       const hiddenRow = page.getByRole('link', { name: new RegExp(hiddenSource.title) });
-      await expect(hiddenRow).toContainText('Merged');
+      await expect(hiddenRow).toContainText('Closed');
       await hiddenRow.click();
       await expect(banner).toHaveText('This ticket was merged with another support request.');
       await expect(banner.getByRole('link')).toHaveCount(0);

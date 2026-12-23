@@ -18,8 +18,6 @@ test.describe('Advanced Tickets', () => {
 
   let sourceTicketId: number;
   let targetTicketId: number;
-  let mergeSourceId: number;
-  let mergeTargetId: number;
 
   test.beforeAll(async () => {
     const svc = createServiceRoleClient();
@@ -34,8 +32,6 @@ test.describe('Advanced Tickets', () => {
     const tickets = [
       { title: 'E2E Dup Source', slug: 'e2e-dup-source' },
       { title: 'E2E Dup Original', slug: 'e2e-dup-original' },
-      { title: 'E2E Merge Source', slug: 'e2e-merge-source' },
-      { title: 'E2E Merge Target', slug: 'e2e-merge-target' },
     ];
 
     const ids: number[] = [];
@@ -59,21 +55,11 @@ test.describe('Advanced Tickets', () => {
 
     sourceTicketId = ids[0];
     targetTicketId = ids[1];
-    mergeSourceId = ids[2];
-    mergeTargetId = ids[3];
-
-    // Add extra post on merge source
-    await svc.from('posts').insert({
-      ticket_id: mergeSourceId,
-      author_id: '00000000-0000-0000-0000-000000000012', // agent.smith
-      body: 'Agent reply on merge source for E2E',
-      post_type: 'post',
-    });
   });
 
   test.afterAll(async () => {
     const svc = createServiceRoleClient();
-    const ticketIds = [sourceTicketId, targetTicketId, mergeSourceId, mergeTargetId].filter(Boolean);
+    const ticketIds = [sourceTicketId, targetTicketId].filter(Boolean);
     if (ticketIds.length > 0) {
       await svc.from('notifications').delete().in('ticket_id', ticketIds);
       await svc.from('activity_log').delete().in('ticket_id', ticketIds);
@@ -131,74 +117,6 @@ test.describe('Advanced Tickets', () => {
     await page.goto(`/tickets/${sourceTicketId}/e2e-dup-source`);
 
     await expect(page.getByRole('button', { name: 'Mark as Duplicate', exact: true })).not.toBeVisible({ timeout: 5000 });
-  });
-
-  test('agent merges source into target → source becomes read-only stub', async ({ page }) => {
-    await loginAs(page, 'agent.smith@example.com');
-
-    // Re-open source ticket first
-    const svc = createServiceRoleClient();
-    await svc.from('tickets').update({ status: 'open', duplicate_of_id: null }).eq('id', mergeSourceId);
-
-    await page.goto(`/tickets/${mergeSourceId}/e2e-merge-source`);
-
-    // Agent should see Merge button
-    await expect(page.getByRole('button', { name: 'Merge into…', exact: true })).toBeVisible({ timeout: 10000 });
-
-    // Click and fill form
-    await page.getByRole('button', { name: 'Merge into…', exact: true }).click();
-    await expect(page.getByTestId('merge-ticket-form')).toBeVisible();
-    const mergeDialog = page.getByTestId('merge-ticket-form');
-    const continueButton = mergeDialog.getByRole('button', { name: 'Continue' });
-    await expect(continueButton).toBeDisabled();
-    const destinationSearch = mergeDialog.getByRole('searchbox', { name: 'Find destination ticket' });
-    const destinationOption = mergeDialog.getByRole('button', { name: `Select ticket #${mergeTargetId} as destination` });
-    await destinationSearch.fill(`#${mergeTargetId}`);
-    await destinationOption.click();
-    await expect(destinationSearch).toBeHidden();
-    await mergeDialog.getByRole('button', { name: 'Clear destination ticket' }).click();
-    await expect(destinationSearch).toBeFocused();
-    await expect(continueButton).toBeDisabled();
-    await destinationSearch.fill(`#${mergeTargetId}`);
-    await destinationOption.click();
-    await continueButton.click();
-    await expect(mergeDialog.getByRole('heading', { name: 'Review ticket merge' })).toBeVisible();
-    await expect(mergeDialog.getByTestId('merge-source-ticket')).toContainText(`#${mergeSourceId} · E2E Merge Source`);
-    await expect(mergeDialog.getByTestId('merge-destination-ticket')).toContainText(`#${mergeTargetId} · E2E Merge Target`);
-    await expect(mergeDialog.getByLabel('Note visibility')).toHaveValue('private');
-    const mergeNote = mergeDialog.getByRole('textbox', { name: 'Merge note', exact: true });
-    await mergeNote.fill('**E2E merge context**');
-    await mergeDialog.getByRole('button', { name: 'Back', exact: true }).click();
-    await continueButton.click();
-    await expect(mergeNote).toHaveValue('**E2E merge context**');
-    await mergeDialog.getByRole('button', { name: 'Merge tickets', exact: true }).click();
-
-    // Wait for merge action to complete (form closes when done)
-    await expect(page.getByTestId('merge-ticket-form')).not.toBeVisible({ timeout: 30000 });
-
-    // Reload to pick up revalidated server data
-    await page.reload();
-
-    // Should show merge banner with link to target
-    const mergeBanner = page.getByTestId('merge-banner');
-    await expect(mergeBanner).toBeVisible({ timeout: 10000 });
-    await expect(mergeBanner.getByText(`#${mergeTargetId}`)).toBeVisible();
-  });
-
-  test('merged ticket stub is read-only — no reply form', async ({ page }) => {
-    await loginAs(page, 'agent.smith@example.com');
-    await page.goto(`/tickets/${mergeSourceId}/e2e-merge-source`);
-
-    // Merge banner should be present
-    await expect(page.getByTestId('merge-banner')).toBeVisible({ timeout: 10000 });
-
-    // Reply form should NOT be visible in the main content area
-    const mainContent = page.getByTestId('ticket-main-content');
-    await expect(mainContent.getByRole('heading', { name: 'Reply' })).not.toBeVisible({ timeout: 3000 });
-
-    // Ticket info should show merged read-only status text in sidebar
-    const sidebar = page.getByTestId('ticket-sidebar');
-    await expect(sidebar.getByText('Read-only (merged)')).toBeVisible({ timeout: 3000 });
   });
 
   test('admin sees delete button on open ticket', async ({ page }) => {

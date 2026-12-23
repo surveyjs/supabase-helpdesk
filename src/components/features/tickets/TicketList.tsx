@@ -8,7 +8,6 @@ type TicketEntry = {
   title: string;
   slug: string;
   status: string;
-  merged_into_id?: number | null;
   updated_at: string;
   created_at?: string;
   creator_name?: string;
@@ -66,7 +65,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
                   ? 'col-span-3 min-w-0 sm:col-span-1'
                   : 'flex min-w-0 items-center gap-3'
                 }>
-                  {!showCreated && <Badge variant="status" value={ticket.merged_into_id ? 'merged' : ticket.status} />}
+                  {!showCreated && <Badge variant="status" value={ticket.status} />}
                   <span className="block truncate text-sm font-medium text-gray-900">
                     {ticket.title}
                   </span>
@@ -95,7 +94,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
                 </div>
                 {showCreated && (
                   <div>
-                    <Badge variant="status" value={ticket.merged_into_id ? 'merged' : ticket.status} />
+                    <Badge variant="status" value={ticket.status} />
                   </div>
                 )}
                 {showCreated && (

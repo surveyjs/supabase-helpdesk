@@ -52,7 +52,7 @@ export default async function MyTicketsPage({
   const searchTerms = search.trim() ? search.trim().split(/\s+/).join(' & ') : '';
   type ListedTicket = {
     id: number; title: string; slug: string; status: string; updated_at: string;
-    created_at?: string; creator_name?: string; category_name?: string | null; merged_into_id?: number | null;
+    created_at?: string; creator_name?: string; category_name?: string | null;
   };
   const categoryName = (c: { name: string } | { name: string }[] | null | undefined) =>
     (Array.isArray(c) ? c[0]?.name : c?.name) ?? null;
@@ -92,7 +92,7 @@ export default async function MyTicketsPage({
 
     let query = supabase
       .from('tickets')
-      .select('id, title, slug, status, created_at, updated_at, merged_into_id, category:categories(name)', { count: 'exact' })
+      .select('id, title, slug, status, created_at, updated_at, category:categories(name)', { count: 'exact' })
       .order('updated_at', { ascending: false })
       .eq('creator_id', user.id);
     if (category) query = query.eq('category_id', category);
@@ -110,7 +110,6 @@ export default async function MyTicketsPage({
       created_at: t.created_at,
       updated_at: t.updated_at,
       category_name: categoryName(t.category),
-      merged_into_id: t.merged_into_id,
     }));
     return { ticketsForList, count, error, status };
   }

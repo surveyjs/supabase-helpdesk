@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
-import { markAsDuplicate } from '@/lib/actions/duplicate';
-import type { TicketLinkCandidate } from '@/lib/actions/merge';
+import { markAsDuplicate, type TicketLinkCandidate } from '@/lib/actions/duplicate';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
 import { TicketActionButton } from './TicketActionButton';
 import { TicketLookup, TicketLookupSummary, ticketLookupButtonClass } from './TicketLookup';
@@ -84,7 +83,7 @@ export function MarkAsDuplicateForm({ ticket }: { ticket: TicketLinkCandidate })
               </div>
             </div>
           ) : open && (
-            <TicketLookup ticketId={ticket.id} kind="original" onSelect={setOriginal} />
+            <TicketLookup ticketId={ticket.id} onSelect={setOriginal} />
           )}
           {error && <p role="alert" className="text-red-700">{error}</p>}
         </DialogBody>

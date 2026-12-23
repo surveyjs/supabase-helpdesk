@@ -61,6 +61,30 @@ describe('collectEmailRefs', () => {
     expect(r.counts.duplicates).toBe(2);
   });
 
+  it('skips and counts EmailReferences rows without a ticket (I6)', () => {
+    const r = collectEmailRefs({
+      references: [
+        { MimeMessageId: '<n1@x>', Ticket_Id: null },
+        { MimeMessageId: '<n2@x>', Ticket_Id: '' },
+        { MimeMessageId: '<n3@x>', Ticket_Id: '  ' },
+        { MimeMessageId: '<n4@x>' },
+        { MimeMessageId: '<ok@x>', Ticket_Id: T1 },
+      ],
+      emailPosts: none,
+      postTicket: new Map(),
+    });
+    expect(r.rows).toEqual([['ok@x', T1]]);
+    expect(r.counts.references).toBe(1);
+    expect(r.counts.unmappedReferences).toBe(4);
+    // A row skipped for its missing ticket does not claim the Message-ID.
+    const later = collectEmailRefs({
+      references: [{ MimeMessageId: '<same@x>', Ticket_Id: null }],
+      emailPosts: [{ Post_Id: 'p1', MimeMessageId: '<same@x>' }],
+      postTicket: new Map([['p1', T2]]),
+    });
+    expect(later.rows).toEqual([['same@x', T2]]);
+  });
+
   it('skips empty Message-IDs', () => {
     const r = collectEmailRefs({
       references: [{ MimeMessageId: '', Ticket_Id: T1 }],

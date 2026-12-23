@@ -14,13 +14,14 @@ export function tsvEscape(v) {
 }
 
 /**
- * references: rows { MimeMessageId, Ticket_Id }; emailPosts: rows { Post_Id, MimeMessageId };
+ * references: rows { MimeMessageId, Ticket_Id } (rows without a Ticket_Id are counted as
+ * unmappedReferences and skipped); emailPosts: rows { Post_Id, MimeMessageId };
  * postTicket: Map<postId, ticketId>. The first occurrence of a Message-ID wins.
  * Returns { rows: [messageId, ticketLegacyId][], counts }.
  */
 export function collectEmailRefs({ references, emailPosts, postTicket }) {
   const seen = new Map();
-  const counts = { references: 0, posts: 0, unmappedPosts: 0, duplicates: 0, empty: 0 };
+  const counts = { references: 0, unmappedReferences: 0, posts: 0, unmappedPosts: 0, duplicates: 0, empty: 0 };
   const add = (rawId, ticketId, kind) => {
     const id = normalizeMessageId(rawId);
     if (id === null) { counts.empty++; return; }
@@ -28,7 +29,12 @@ export function collectEmailRefs({ references, emailPosts, postTicket }) {
     seen.set(id, ticketId);
     counts[kind]++;
   };
-  for (const r of references) add(r.MimeMessageId, r.Ticket_Id, 'references');
+  for (const r of references) {
+    // A NULL Ticket_Id would make the TSV row fail the UUID column and abort the load.
+    const ticketId = String(r.Ticket_Id ?? '').trim();
+    if (!ticketId) { counts.unmappedReferences++; continue; }
+    add(r.MimeMessageId, ticketId, 'references');
+  }
   for (const p of emailPosts) {
     const ticketId = postTicket.get(p.Post_Id);
     if (!ticketId) { counts.unmappedPosts++; continue; }

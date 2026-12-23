@@ -176,9 +176,16 @@ if an `adimport` schema already exists.
 1. Run `email-refs`.
 2. Configure and verify SMTP. This is the owner's call: it lifts the "production SMTP stays
    unconfigured" rule above.
-3. Stop AnswerDesk reading the mailbox, and note the date of its last handled mail.
-4. Switch Admin > Email to IMAP with "Unprocessed mail received since" that date.
-5. Run Test connection, then Check now.
+3. Stop AnswerDesk reading the mailbox. The start date is the date of the AnswerDesk export the
+   import was made from. Check whether AnswerDesk leaves handled mail in INBOX: if AnswerDesk
+   moved handled mail out of INBOX, move mail received since the export date back to INBOX before
+   switching on, because mail outside the read folder is not read.
+4. Switch Admin > Email to IMAP with "Unprocessed mail received since" the export date. Mail that
+   was already imported (its own Message-ID is in `ticket_email_references`) is accepted without a
+   new ticket or post, so reading from the export date does not duplicate tickets.
+5. Run Test connection, then Check now. Test connection also shows which server added the newest
+   message's `Authentication-Results` header; enter it as the trusted server so only that
+   server's header verifies staff senders.
 
 ## Other tools
 

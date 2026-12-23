@@ -157,7 +157,9 @@ email_refs() {
   docker cp "$HERE/email-refs.sql" "$DB_CONTAINER:/tmp/adimport/" >/dev/null
   docker exec -u root "$DB_CONTAINER" chmod -R a+rX /tmp/adimport
   local rc=0
-  psql_c -q -t -A <<'SQL' || rc=$?
+  # psql's CONTEXT:/DETAIL: lines quote the offending row (a Message-ID and ticket id): keep them
+  # out of the output, which must stay counts-only.
+  psql_c -q -t -A 2> >(grep -v -E '^(CONTEXT|DETAIL):' >&2) <<'SQL' || rc=$?
 SET client_min_messages = warning;
 BEGIN;
 \i /tmp/adimport/email-refs.sql

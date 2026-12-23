@@ -38,5 +38,6 @@ fs.writeFileSync(file, rows.map(([id, t]) => `${tsvEscape(id)}\t${t}\n`).join(''
 console.log(
   `${rows.length} Message-IDs written to ${file} ` +
     `(from EmailReferences: ${counts.references}, from EmailPosts: ${counts.posts}; ` +
-    `skipped: ${counts.unmappedPosts} posts without a ticket, ${counts.duplicates} duplicates, ${counts.empty} empty)`,
+    `skipped: ${counts.unmappedReferences} references without a ticket, ${counts.unmappedPosts} posts without a ticket, ` +
+    `${counts.duplicates} duplicates, ${counts.empty} empty)`,
 );

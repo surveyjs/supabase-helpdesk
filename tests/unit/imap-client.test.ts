@@ -1,0 +1,111 @@
+import { vi, describe, it, expect, beforeEach } from 'vitest';
+
+const fake = vi.hoisted(() => ({
+  instances: [] as any[],
+  connectError: null as Error | null,
+  searchResult: [] as number[],
+  mailboxes: new Set<string>(['INBOX']),
+  createError: null as any,
+}));
+
+vi.mock('imapflow', () => {
+  class ImapFlow {
+    opts: any;
+    connect = vi.fn(async () => {
+      if (fake.connectError) throw fake.connectError;
+    });
+    list = vi.fn(async () => [{ path: 'INBOX', delimiter: '.' }]);
+    mailboxOpen = vi.fn(async (path: string) => {
+      if (!fake.mailboxes.has(path)) throw new Error('Mailbox not found: ' + path);
+      return { uidValidity: BigInt(42), uidNext: 10, exists: 3 };
+    });
+    mailboxCreate = vi.fn(async () => {
+      if (fake.createError) throw fake.createError;
+    });
+    messageMove = vi.fn(async () => ({}));
+    search = vi.fn(async () => fake.searchResult);
+    fetchOne = vi.fn(async () => ({ source: Buffer.from('raw') }));
+    status = vi.fn(async (path: string) => {
+      if (!fake.mailboxes.has(path)) throw new Error('nope');
+      return {};
+    });
+    logout = vi.fn(async () => {});
+    constructor(opts: any) {
+      this.opts = opts;
+      fake.instances.push(this);
+    }
+  }
+  return { ImapFlow };
+});
+
+import { toServerPath, connectImap, testImap } from '@/lib/email/inbound/imap-client';
+
+const login = { host: 'h', port: 993, tls: true, username: 'u', password: 'p' };
+
+beforeEach(() => {
+  fake.instances.length = 0;
+  fake.connectError = null;
+  fake.searchResult = [];
+  fake.mailboxes = new Set(['INBOX']);
+  fake.createError = null;
+});
+
+describe('imap client adapter', () => {
+  it('maps folder paths to the server delimiter and tolerates existing folders', async () => {
+    expect(toServerPath('HelpDesk/Processed', '.')).toBe('HelpDesk.Processed');
+    expect(toServerPath('HelpDesk/Processed', '/')).toBe('HelpDesk/Processed');
+
+    fake.createError = { serverResponseCode: 'ALREADYEXISTS' };
+    const c = await connectImap(login);
+    await expect(c.moveTo(7, 'HelpDesk/Processed')).resolves.toBeUndefined();
+    const inst = fake.instances[0];
+    expect(inst.mailboxCreate).toHaveBeenCalledWith('HelpDesk.Processed');
+    expect(inst.messageMove).toHaveBeenCalledWith(7, 'HelpDesk.Processed', { uid: true });
+  });
+
+  it('opens with numeric uidValidity/uidNext', async () => {
+    const c = await connectImap(login);
+    expect(await c.open('INBOX')).toEqual({ uidValidity: 42, uidNext: 10 });
+  });
+
+  it('searchUids({fromUid}) filters out UIDs below n', async () => {
+    fake.searchResult = [9, 12, 15];
+    const c = await connectImap(login);
+    expect(await c.searchUids({ fromUid: 12 })).toEqual([12, 15]);
+    expect(fake.instances[0].search).toHaveBeenCalledWith({ uid: '12:*' }, { uid: true });
+  });
+
+  it('searchUids({since}) returns ascending uids', async () => {
+    fake.searchResult = [5, 2, 9];
+    const c = await connectImap(login);
+    const since = new Date('2026-01-01');
+    expect(await c.searchUids({ since })).toEqual([2, 5, 9]);
+    expect(fake.instances[0].search).toHaveBeenCalledWith({ since }, { uid: true });
+  });
+
+  it('existingUids([]) makes no server call', async () => {
+    const c = await connectImap(login);
+    expect(await c.existingUids([])).toEqual([]);
+    expect(fake.instances[0].search).not.toHaveBeenCalled();
+  });
+
+  it('existingUids returns the subset present', async () => {
+    fake.searchResult = [3, 4, 99];
+    const c = await connectImap(login);
+    expect(await c.existingUids([4, 3, 5])).toEqual([3, 4]);
+  });
+
+  it('testImap reports ok with message count and missing folders', async () => {
+    const r = await testImap(login, { folder: 'INBOX', processed: 'HelpDesk/Processed', skipped: 'HelpDesk/Skipped' });
+    expect(r).toEqual({ ok: true, messages: 3, missingFolders: ['HelpDesk/Processed', 'HelpDesk/Skipped'] });
+    expect(fake.instances[0].logout).toHaveBeenCalled();
+  });
+
+  it('testImap returns ok:false instead of throwing when connect rejects', async () => {
+    fake.connectError = new Error('Invalid credentials');
+    expect(await testImap(login, { folder: 'INBOX', processed: 'P', skipped: 'S' })).toEqual({
+      ok: false,
+      error: 'Invalid credentials',
+    });
+  });
+});

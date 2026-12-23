@@ -306,6 +306,25 @@ test.describe('Admin › Email: incoming mail', () => {
     await username.fill('support@example.test');
     await expect(startChoice).toBeHidden();
 
+    // Save a mailbox change (the password stays stored, so the form is not rebuilt): once saved,
+    // the new mailbox is the stored one and the start choice goes away ...
+    await username.fill('other@example.test');
+    await form.getByText('Only mail that arrives from now on', { exact: true }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Incoming mail settings saved.')).toBeVisible({ timeout: 15000 });
+    await expect.poll(async () => {
+      const { data, error } = await createServiceRoleClient()
+        .from('inbound_mailbox_state').select('config_fingerprint').eq('id', 1).single();
+      if (error) throw new Error(error.message);
+      return data.config_fingerprint;
+    }).toBe(fingerprint('imap.example.test', 993, 'other@example.test', 'INBOX'));
+    await expect(startChoice).toBeHidden({ timeout: 15000 });
+    await expect(username).toHaveValue('other@example.test');
+
+    // ... and going back to the previous mailbox is a change again.
+    await username.fill('support@example.test');
+    await expect(startChoice).toBeVisible();
+
     // Never started (no stored fingerprint): switching IMAP on asks where to start.
     await setIncoming();
     await page.reload();

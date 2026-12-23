@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type MutableRefObject } from 'react';
 import type { Model } from 'survey-core';
 import { planClearAfterSave } from '@/components/features/survey/clear-after-save';
 import { SurveyJsonForm } from '@/components/features/survey/SurveyJsonForm';
@@ -22,6 +22,8 @@ type AdminSurveyFormProps = {
   clearOnSave?: string[];
   /** Receives the form's current (possibly unsaved) data after every change. */
   onDataChange?: (data: Record<string, unknown>) => void;
+  /** Optional: receives the SurveyJS model, so the parent can read or set values. */
+  modelRef?: MutableRefObject<Model | null>;
 };
 
 /** SurveyJS data → FormData the way server actions read it (booleans: 'on' when true, omitted when false). */
@@ -62,6 +64,7 @@ export function AdminSurveyForm({
   className,
   clearOnSave,
   onDataChange,
+  modelRef: externalModelRef,
 }: AdminSurveyFormProps) {
   const [isPending, startTransition] = useTransition();
   const [message, setMessage] = useState('');
@@ -70,7 +73,8 @@ export function AdminSurveyForm({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDataRef = useRef<Record<string, unknown> | null>(null);
   const lastSavedSnapshotRef = useRef(JSON.stringify(data));
-  const modelRef = useRef<Model | null>(null);
+  const ownModelRef = useRef<Model | null>(null);
+  const modelRef = externalModelRef ?? ownModelRef;
   const suppressChangeRef = useRef(false);
   // Saves started but not yet resolved.
   const inFlightRef = useRef(0);
@@ -147,7 +151,7 @@ export function AdminSurveyForm({
       setIsError(false);
       setMessage(result?.message ?? successMessage);
     });
-  }, [mode, saveAction, successMessage, toFormData, clearOnSave]);
+  }, [mode, saveAction, successMessage, toFormData, clearOnSave, modelRef]);
 
   const queueSave = useCallback((nextData: Record<string, unknown>) => {
     if (suppressChangeRef.current) return;
@@ -196,7 +200,7 @@ export function AdminSurveyForm({
         className={className}
       />
     );
-  }, [className, data, keepOpen, mode, handleAutosaveChange, onDataChange, saveNow, schema]);
+  }, [className, data, keepOpen, mode, handleAutosaveChange, modelRef, onDataChange, saveNow, schema]);
 
   return (
     <>

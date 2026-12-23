@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import type { Model } from 'survey-core';
 import { saveIncomingMailSettings, testImapConnection, checkMailboxNow, type MailboxStatus } from '@/lib/actions/mailbox';
 import { AdminSurveyForm, defaultToFormData } from '@/components/features/survey/AdminSurveyForm';
 import incomingSchema from '@/components/features/survey/form-json/admin/email-incoming.json';
@@ -26,6 +27,11 @@ const TONE_CLASS: Record<StatusLine['tone'], string> = {
 
 type ActionResult = { message?: string; error?: string };
 
+/** Values the page derives from the saved settings; the start choice compares the form with them. */
+const HIDDEN_KEYS = [
+  'stored_mailbox_started', 'stored_imap_host', 'stored_imap_port', 'stored_imap_username', 'stored_imap_folder', 'app_url',
+];
+
 export function IncomingMailForm({
   data,
   status,
@@ -41,6 +47,18 @@ export function IncomingMailForm({
   const [result, setResult] = useState<ActionResult | null>(null);
   const [pendingAction, setPendingAction] = useState<'test' | 'check' | null>(null);
   const [isPending, startTransition] = useTransition();
+  const modelRef = useRef<Model | null>(null);
+
+  // The form model is built once and keeps its values when the page refreshes after a save, so
+  // the hidden values would go stale (a saved mailbox change would still look unsaved). Push the
+  // fresh ones in; setValue also reports them to onDataChange, keeping `current` in step.
+  useEffect(() => {
+    const model = modelRef.current;
+    if (!model) return;
+    for (const key of HIDDEN_KEYS) {
+      if (model.getValue(key) !== data[key]) model.setValue(key, data[key]);
+    }
+  }, [data]);
 
   // The stored password is never sent to the page; the placeholder says whether one is set.
   const schema = useMemo(() => {
@@ -87,6 +105,7 @@ export function IncomingMailForm({
           successMessage="Incoming mail settings saved."
           clearOnSave={['imap_password']}
           onDataChange={setCurrent}
+          modelRef={modelRef}
         />
 
         {imapMode && (
@@ -94,7 +113,7 @@ export function IncomingMailForm({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => run('test', () => testImapConnection(defaultToFormData(current)))}
+                onClick={() => run('test', () => testImapConnection(defaultToFormData(modelRef.current?.data ?? current)))}
                 disabled={isPending}
                 className="px-4 py-2 text-sm bg-white border border-gray-300 text-gray-700 rounded hover:bg-gray-50 font-medium disabled:opacity-50"
               >

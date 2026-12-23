@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyInbound, type MailHeaders } from '@/lib/email/inbound/classify';
-import { senderAuth } from '@/lib/email/inbound/sender-auth';
+import { authservIdOf, senderAuth } from '@/lib/email/inbound/sender-auth';
 
 function h(obj: Record<string, string | string[]>): MailHeaders {
   const m = new Map<string, string | string[]>(Object.entries(obj));
@@ -84,7 +84,7 @@ describe('senderAuth', () => {
     expect(senderAuth(ar('mx; dmarc=fail; dkim=pass header.d=example.com'), 'a@example.com')).toEqual({ verified: false, dmarcFail: true });
   });
   it('senderAuth: values are case-insensitive', () => {
-    expect(senderAuth(ar('MX; DMARC=PASS'), 'a@example.com').verified).toBe(true);
+    expect(senderAuth(ar('MX; DMARC=PASS header.from=EXAMPLE.com'), 'a@example.com').verified).toBe(true);
     expect(senderAuth(ar('MX; DKIM=Pass header.d=Example.COM'), 'a@Example.com').verified).toBe(true);
     expect(senderAuth(ar('MX; DMARC=FAIL'), 'a@example.com').dmarcFail).toBe(true);
   });
@@ -93,5 +93,85 @@ describe('senderAuth', () => {
   });
   it('senderAuth: missing header is unverified', () => {
     expect(senderAuth(h({}), 'a@example.com')).toEqual({ verified: false, dmarcFail: false });
+  });
+
+  // C1: text the sender controls (envelope sender, comments, quoted strings) must not create a result.
+  it('senderAuth: dmarc=pass inside a comment does not verify', () => {
+    const v = 'mx.host; spf=pass (mx: domain of dmarc=pass@evil.com designates 1.2.3.4 as permitted sender) smtp.mailfrom=a@evil.com';
+    expect(senderAuth(ar(v), 'admin@example.com').verified).toBe(false);
+  });
+  it('senderAuth: a quoted local part cannot open its own clause', () => {
+    const v = 'mx.host; spf=pass smtp.mailfrom="x;dmarc=pass"@evil.com';
+    expect(senderAuth(ar(v), 'admin@example.com').verified).toBe(false);
+    const v2 = 'mx.host; spf=pass smtp.mailfrom="x;dkim=pass header.d=example.com"@evil.com';
+    expect(senderAuth(ar(v2), 'admin@example.com').verified).toBe(false);
+  });
+  it('senderAuth: an unquoted smtp.mailfrom=dmarc=pass@evil.com does not verify', () => {
+    const v = 'mx.host; spf=pass smtp.mailfrom=dmarc=pass@evil.com';
+    expect(senderAuth(ar(v), 'admin@example.com').verified).toBe(false);
+  });
+  it('senderAuth: nested comments are removed as a whole', () => {
+    const v = 'mx.host; spf=pass (outer (inner) ; dmarc=pass header.from=example.com) smtp.mailfrom=a@evil.com';
+    expect(senderAuth(ar(v), 'admin@example.com').verified).toBe(false);
+    const ok = 'mx.host (a (b) c); dkim=pass (good (nested) sig) header.d=example.com';
+    expect(senderAuth(ar(ok), 'admin@example.com').verified).toBe(true);
+  });
+  it('senderAuth: dmarc=pass needs header.from aligned with the From domain', () => {
+    expect(senderAuth(ar('mx.host; dmarc=pass'), 'a@example.com').verified).toBe(false);
+    expect(senderAuth(ar('mx.host; dmarc=pass header.from=evil.com'), 'a@example.com').verified).toBe(false);
+    expect(senderAuth(ar('mx.host; dmarc=pass (p=NONE) header.from=example.com'), 'a@example.com').verified).toBe(true);
+    expect(senderAuth(ar('mx.host; dmarc=pass header.from=mail.example.com'), 'a@example.com').verified).toBe(true);
+    expect(senderAuth(ar('mx.host; dmarc=pass header.from=example.com'), 'a@mail.example.com').verified).toBe(true);
+  });
+  it('senderAuth: the method must start the clause', () => {
+    expect(senderAuth(ar('mx.host; arc=none dmarc=pass header.from=example.com'), 'a@example.com').verified).toBe(false);
+    expect(senderAuth(ar('mx.host; x-note=1 dmarc=fail'), 'a@example.com').dmarcFail).toBe(false);
+  });
+  it('senderAuth: dmarc=fail in a comment or quoted string does not mark the mail as failing', () => {
+    expect(senderAuth(ar('mx.host; spf=pass (dmarc=fail) smtp.mailfrom=a@example.com'), 'a@example.com'))
+      .toEqual({ verified: true, dmarcFail: false });
+  });
+});
+
+describe('senderAuth with a trusted authserv-id (R11)', () => {
+  const ar = (v: string | string[]) => h({ 'authentication-results': v });
+  const trusted = { authservId: 'MX.Example.com' };
+  it('uses the header stamped by the trusted server', () => {
+    expect(senderAuth(ar('mx.example.com; dmarc=pass header.from=example.com'), 'a@example.com', trusted).verified).toBe(true);
+    expect(senderAuth(ar('mx.example.com 1; dkim=pass header.d=example.com'), 'a@example.com', trusted).verified).toBe(true);
+  });
+  it('ignores headers from any other server', () => {
+    expect(senderAuth(ar('evil.host; dmarc=pass header.from=example.com'), 'a@example.com', trusted))
+      .toEqual({ verified: false, dmarcFail: false });
+  });
+  it('a forged header above the trusted one is skipped', () => {
+    const headers = ar(['forged.host; dmarc=pass header.from=example.com', 'mx.example.com; dmarc=fail header.from=example.com']);
+    expect(senderAuth(headers, 'a@example.com', trusted)).toEqual({ verified: false, dmarcFail: true });
+    const headers2 = ar(['forged.host; dmarc=pass header.from=example.com', 'mx.example.com; spf=none']);
+    expect(senderAuth(headers2, 'a@example.com', trusted).verified).toBe(false);
+  });
+  it('a forged header naming the trusted server in a comment does not match', () => {
+    expect(senderAuth(ar('(mx.example.com) evil.host; dmarc=pass header.from=example.com'), 'a@example.com', trusted).verified)
+      .toBe(false);
+  });
+  it('uses the topmost of several trusted headers', () => {
+    const headers = ar(['mx.example.com; dmarc=fail header.from=example.com', 'mx.example.com; dmarc=pass header.from=example.com']);
+    expect(senderAuth(headers, 'a@example.com', trusted).dmarcFail).toBe(true);
+  });
+  it('an empty trusted id keeps the topmost-header behaviour', () => {
+    expect(senderAuth(ar('any.host; dmarc=pass header.from=example.com'), 'a@example.com', { authservId: '' }).verified).toBe(true);
+  });
+  it('authservIdOf reads the topmost authserv-id without comments', () => {
+    expect(authservIdOf(ar(['(c) MX.Example.com 1; dmarc=pass', 'other; none']))).toBe('mx.example.com');
+    expect(authservIdOf(h({}))).toBeNull();
+  });
+});
+
+describe('classifyInbound with a trusted authserv-id', () => {
+  it('skips dmarc=fail only from the trusted server', () => {
+    const forged = h({ 'authentication-results': ['evil; dmarc=fail header.from=example.com', 'mx.example.com; dmarc=pass header.from=example.com'] });
+    expect(classifyInbound({ ...base, headers: forged }, { ...ctx, authservId: 'mx.example.com' })).toEqual({ action: 'process' });
+    const real = h({ 'authentication-results': ['evil; dmarc=pass header.from=example.com', 'mx.example.com; dmarc=fail header.from=example.com'] });
+    expect(classifyInbound({ ...base, headers: real }, { ...ctx, authservId: 'mx.example.com' })).toEqual(skip('dmarc_fail'));
   });
 });

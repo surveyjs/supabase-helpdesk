@@ -2,7 +2,8 @@ import { senderAuth } from './sender-auth';
 
 export type MailHeaders = { get(name: string): string | string[] | undefined }; // lower-case names
 export type ClassifyInput = { headers: MailHeaders; from: string | null; contentType: string | null };
-export type ClassifyContext = { ownAddresses: string[] }; // lower-cased
+/** ownAddresses lower-cased; authservId = trusted Authentication-Results server (empty: topmost header). */
+export type ClassifyContext = { ownAddresses: string[]; authservId?: string };
 export type SkipReason =
   | 'no_sender' | 'auto_submitted' | 'bulk' | 'list' | 'autoreply'
   | 'bounce' | 'report' | 'own_address' | 'dmarc_fail';
@@ -45,6 +46,6 @@ export function classifyInbound(input: ClassifyInput, ctx: ClassifyContext): Cla
 
   if (input.contentType?.trim().toLowerCase().startsWith('multipart/report')) return skip('report');
 
-  if (senderAuth(headers, from).dmarcFail) return skip('dmarc_fail');
+  if (senderAuth(headers, from, { authservId: ctx.authservId }).dmarcFail) return skip('dmarc_fail');
   return { action: 'process' };
 }

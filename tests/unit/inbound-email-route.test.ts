@@ -2,7 +2,10 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 
 vi.mock('@/lib/actions/inbound-email', () => ({ processInboundEmail: vi.fn() }));
 
+vi.mock('@/lib/email/settings', () => ({ getInboundMode: vi.fn() }));
+
 import { processInboundEmail } from '@/lib/actions/inbound-email';
+import { getInboundMode } from '@/lib/email/settings';
 import { POST } from '@/app/api/inbound-email/route';
 
 const post = (body: string, contentType = 'application/json') =>
@@ -17,6 +20,7 @@ const email = JSON.stringify({ from: 'Ann <Ann@X.test>', subject: 'Hi', text: 'H
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv('INBOUND_EMAIL_WEBHOOK_SECRET', 'hook-secret');
+  vi.mocked(getInboundMode).mockResolvedValue('webhook');
 });
 
 // The status tells the provider whether to deliver the message again.
@@ -56,5 +60,13 @@ describe('POST /api/inbound-email', () => {
       body: email,
     }));
     expect(res.status).toBe(401);
+  });
+
+  it('answers 503 in imap mode without processing', async () => {
+    vi.mocked(getInboundMode).mockResolvedValue('imap');
+    const res = await post(email);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'Inbound mail is read from the mailbox' });
+    expect(processInboundEmail).not.toHaveBeenCalled();
   });
 });

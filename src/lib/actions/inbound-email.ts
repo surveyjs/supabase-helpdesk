@@ -277,15 +277,15 @@ export async function processInboundEmail(
 
   try {
     // -----------------------------------------------------------
-    // Check inbound email enabled
+    // Check inbound mode (webhook/imap deliver mail; off discards)
     // -----------------------------------------------------------
     const { data: enabledSetting } = await supabase
       .from('app_settings')
       .select('value')
-      .eq('key', 'inbound_email_enabled')
+      .eq('key', 'inbound_email_mode')
       .single();
 
-    if (!enabledSetting || enabledSetting.value !== 'true') {
+    if (!enabledSetting || (enabledSetting.value !== 'webhook' && enabledSetting.value !== 'imap')) {
       return { success: true }; // Discard silently
     }
 

@@ -1,7 +1,7 @@
 'use server';
 
 import { createServiceRoleClient } from '@/lib/supabase/server';
-import { sendEmail } from '@/lib/email/send';
+import { sendEmail, TICKET_MESSAGE_ID_RE } from '@/lib/email/send';
 import { renderTemplate } from '@/lib/email/templates';
 import { notifyTicketRecipients, notifyAgent } from '@/lib/email/notify';
 import { generateSlug } from '@/lib/utils/slug';
@@ -9,7 +9,7 @@ import { sanitizeSvg } from '@/lib/utils/svg-sanitize';
 import { initializeSlaTimer, stopFirstResponseTimer, resumeSlaTimer } from '@/lib/utils/sla';
 import { screenNewTicket } from '@/lib/spam-screen';
 import { cancelCsatSurvey } from '@/lib/utils/csat';
-import { stripEmailSignature, extractTicketIdFromSubject } from '@/lib/utils/email-parser';
+import { stripEmailSignature, extractTicketIdFromSubject, normalizeMessageId } from '@/lib/utils/email-parser';
 import { runtimeConfig } from '@/lib/runtime-config';
 
 // ============================================================
@@ -389,12 +389,25 @@ async function handleInboundEmail(
     return { success: true };
   }
 
-  const isAgent = senderProfile.role === 'agent' || senderProfile.role === 'admin';
+  // Staff rights need a verified sender; `undefined` (webhook) keeps them.
+  const isAgent =
+    (senderProfile.role === 'agent' || senderProfile.role === 'admin') && payload.senderVerified !== false;
 
   // -----------------------------------------------------------
   // Step 4: Determine if reply or new ticket
   // -----------------------------------------------------------
-  const ticketId = extractTicketIdFromSubject(subject);
+  let ticketId = extractTicketIdFromSubject(subject);
+  if (ticketId === null) {
+    const headerTicketId = await findTicketIdByHeaders(supabase, payload);
+    if (headerTicketId !== null) {
+      const { data: existing } = await supabase
+        .from('tickets')
+        .select('id')
+        .eq('id', headerTicketId)
+        .maybeSingle();
+      if (existing) ticketId = headerTicketId; // a deleted ticket becomes a new one
+    }
+  }
 
   if (ticketId !== null) {
     // -----------------------------------------------------------
@@ -421,6 +434,52 @@ async function handleInboundEmail(
       payload.attachments ?? [],
     );
   }
+}
+
+// ============================================================
+// Threading by mail headers (In-Reply-To / References)
+// ============================================================
+
+/**
+ * Ticket id for a mail whose subject has no `[Ticket #N]`: first our own
+ * Message-ID pattern (same domain as the sender address), then imported ids
+ * in `ticket_email_references`. In-Reply-To wins, then References last to first.
+ */
+async function findTicketIdByHeaders(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  payload: InboundEmailPayload,
+): Promise<number | null> {
+  const ordered = [
+    ...(payload.inReplyTo ? [payload.inReplyTo] : []),
+    ...[...(payload.references ?? [])].reverse(),
+  ].filter((id) => id && id.trim());
+  if (ordered.length === 0) return null;
+
+  const { data: config } = await supabase
+    .from('email_config')
+    .select('sender_email')
+    .limit(1)
+    .maybeSingle();
+  const domain = config?.sender_email?.split('@').pop()?.trim().toLowerCase();
+  if (domain) {
+    for (const id of ordered) {
+      const m = TICKET_MESSAGE_ID_RE.exec(id.trim());
+      if (m && m[2].toLowerCase() === domain) return parseInt(m[1], 10);
+    }
+  }
+
+  const normalized = ordered.map(normalizeMessageId);
+  const { data: rows } = await supabase
+    .from('ticket_email_references')
+    .select('message_id, ticket_id')
+    .in('message_id', normalized);
+  if (rows && rows.length > 0) {
+    for (const id of normalized) {
+      const hit = rows.find((r: { message_id: string }) => r.message_id === id);
+      if (hit) return Number(hit.ticket_id);
+    }
+  }
+  return null;
 }
 
 // ============================================================

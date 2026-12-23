@@ -34,14 +34,6 @@ export const DEFAULT_TEMPLATES: Record<string, { subject: string; body: string }
     subject: 'Ticket marked as duplicate',
     body: 'This ticket has been closed as a duplicate of [#{{ticketId}}](/tickets/{{ticketId}}/redirect).',
   },
-  merge_post: {
-    subject: 'Ticket merged',
-    body: 'This ticket has been merged into [#{{ticketId}}](/tickets/{{ticketId}}/redirect).',
-  },
-  merge_banner: {
-    subject: 'Merge stub banner',
-    body: 'This ticket has been merged into [#{{ticketId}}](/tickets/{{ticketId}}/redirect). All posts have been moved.',
-  },
   urgency_changed: {
     subject: 'Ticket urgency updated',
     body: 'The urgency of your ticket "{{ticketTitle}}" has been changed to {{newUrgency}}.\n\n' + TICKET_LINK,
@@ -81,8 +73,6 @@ export const TEMPLATE_PLACEHOLDERS: Record<string, string[]> = {
   user_reply_to_agent: ['ticketTitle', 'ticketId', 'authorName', 'ticketUrl'],
   auto_reopen: ['ticketTitle', 'ticketId', 'authorName', 'ticketUrl'],
   duplicate_post: ['ticketId'],
-  merge_post: ['ticketId'],
-  merge_banner: ['ticketId'],
   urgency_changed: ['ticketTitle', 'ticketId', 'oldUrgency', 'newUrgency', 'ticketUrl'],
   severity_changed: ['ticketTitle', 'ticketId', 'oldSeverity', 'newSeverity', 'ticketUrl'],
   privacy_changed: ['ticketTitle', 'ticketId', 'ticketUrl'],
@@ -101,8 +91,6 @@ export const TEMPLATE_LABELS: Record<string, string> = {
   user_reply_to_agent: 'User Reply (to agent)',
   auto_reopen: 'Auto Re-open',
   duplicate_post: 'Duplicate Post',
-  merge_post: 'Merge Post',
-  merge_banner: 'Merge Banner',
   urgency_changed: 'Urgency Changed',
   severity_changed: 'Severity Changed',
   privacy_changed: 'Privacy Changed',

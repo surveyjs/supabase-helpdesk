@@ -5,6 +5,14 @@ import { redirect } from 'next/navigation';
 import { createServerClient } from '@/lib/supabase/server';
 import { stopResolutionTimer } from '@/lib/utils/sla';
 
+export type TicketLinkCandidate = {
+  id: number;
+  title: string;
+  status: string;
+  contact: string;
+  isPrivate: boolean;
+};
+
 async function requireAgentRole() {
   const supabase = await createServerClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -18,6 +26,38 @@ async function requireAgentRole() {
     throw new Error('Forbidden');
   }
   return { supabase, user, profile };
+}
+
+export async function searchTicketLinkCandidates(currentTicketId: number, input: string): Promise<TicketLinkCandidate[]> {
+  const { supabase } = await requireAgentRole();
+  const search = input.trim().slice(0, 120);
+  if (!search) return [];
+
+  let query = supabase.from('agent_tickets')
+    .select('id, title, status, creator_display_name, creator_email, is_private')
+    .neq('id', currentTicketId)
+    .is('merged_into_id', null)
+    .is('duplicate_of_id', null);
+  const number = /^#?\s*(\d+)$/.exec(search)?.[1];
+  if (number) {
+    const id = Number(number);
+    if (!Number.isSafeInteger(id) || id < 1) return [];
+    query = query.eq('id', id);
+  } else {
+    const pattern = JSON.stringify(`%${search}%`);
+    query = query.or(`title.ilike.${pattern},creator_display_name.ilike.${pattern},creator_email.ilike.${pattern}`);
+  }
+
+  const { data, error } = await query.order('updated_at', { ascending: false }).limit(12);
+  if (error) throw new Error('Could not search tickets.');
+
+  return (data ?? []).map((ticket) => ({
+    id: ticket.id,
+    title: ticket.title,
+    status: ticket.status,
+    contact: ticket.creator_display_name || ticket.creator_email,
+    isPrivate: ticket.is_private,
+  }));
 }
 
 export async function markAsDuplicate(formData: FormData): Promise<{ error?: string }> {

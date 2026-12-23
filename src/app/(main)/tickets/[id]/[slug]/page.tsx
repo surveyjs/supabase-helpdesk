@@ -30,7 +30,6 @@ import { AiTicketSummary } from './AiTicketSummary';
 import { GenerateKbArticleButton } from './GenerateKbArticleButton';
 import { TicketTabs } from './TicketTabs';
 import { MarkAsDuplicateForm } from './MarkAsDuplicateForm';
-import { MergeTicketForm } from './MergeTicketForm';
 import { CloneTicketButton } from './CloneTicketButton';
 import { CloneCommentButton } from './CloneCommentButton';
 import { TicketSidebarSurvey } from './TicketSidebarSurvey';
@@ -984,7 +983,6 @@ export default async function TicketDetailPage({
     status: ticket.status,
     contact: creatorName,
     isPrivate: ticket.is_private,
-    ownerId: ticket.creator_id,
   };
   const showTicketActions = isAgent && !ticket.merged_into_id && !ticket.duplicate_of_id;
   const showKbArticleRow =
@@ -1154,7 +1152,7 @@ export default async function TicketDetailPage({
             )}
 
             {ticket.merged_into_id && (
-              <p className="mb-3 text-xs text-gray-500 italic">Read-only (merged)</p>
+              <p className="mb-3 text-xs text-gray-500 italic">Read-only</p>
             )}
 
             {/* Editable info via SurveyJS template (per-tier configurable) */}
@@ -1254,7 +1252,6 @@ export default async function TicketDetailPage({
                   {showTicketActions && (
                     <div className="col-span-2 flex flex-col gap-2">
                       <MarkAsDuplicateForm ticket={actionTicket} />
-                      <MergeTicketForm ticket={actionTicket} />
                       <CloneTicketButton ticketId={ticket.id} />
                     </div>
                   )}

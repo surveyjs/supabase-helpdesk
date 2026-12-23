@@ -1,18 +1,37 @@
 // IDLE watcher for the built-in mailbox, run by the image's `scheduler` command
 // (docker/scheduler.mjs). Holds one IMAP connection open while the admin chose
 // "idle" fetch mode, and nudges /api/cron/inbound-email?trigger=push when mail
-// arrives. The 10 s scheduler job stays the safety net, so this only has to be
+// arrives, and once after every (re)connect so mail that arrived meanwhile is read at
+// once. The 10 s scheduler job stays the safety net, so this only has to be
 // best-effort: it never throws, and logs state changes only (never the password).
 
-export const WATCH = { configEveryMs: 60_000, debounceMs: 2_000, backoffStartMs: 5_000, backoffMaxMs: 300_000 };
+export const WATCH = {
+  configEveryMs: 60_000, debounceMs: 2_000, backoffStartMs: 5_000, backoffMaxMs: 300_000,
+  // A connection must stay up this long before the backoff starts again at backoffStartMs.
+  stableMs: 60_000,
+  // A push answered { status: 'skipped', reason: 'busy' } (a check was already running) is repeated.
+  busyRetryMs: 5_000, busyRetries: 2,
+};
 
-/** Default connect: imapflow, INBOX opened; it IDLEs by itself while nothing else is running. */
+/** '/'-separated folder path → the server's hierarchy delimiter. Same as toServerPath in src/lib/email/inbound/imap-client.ts. */
+export function toServerPath(path, delimiter) {
+  return delimiter === '/' ? path : path.split('/').join(delimiter);
+}
+
+/** TLS options as in tlsOptions() of src/lib/email/inbound/imap-client.ts: STARTTLS is required off 993. */
+function tlsOptions(config) {
+  if (!config.tls) return { secure: false, doSTARTTLS: false };
+  if (config.port === 993) return { secure: true };
+  return { secure: false, doSTARTTLS: true };
+}
+
+/** Default connect: imapflow, the read folder opened; it IDLEs by itself while nothing else is running. */
 export async function imapConnect(config) {
   const { ImapFlow } = await import('imapflow');
   const client = new ImapFlow({
     host: config.host,
     port: config.port,
-    secure: config.tls && config.port === 993,
+    ...tlsOptions(config),
     auth: { user: config.username, pass: config.password },
     logger: false,
     // imapflow waits 15 s of quiet before IDLE by default; mail arriving in that gap would not be pushed.
@@ -21,7 +40,14 @@ export async function imapConnect(config) {
   // imapflow emits 'error' on socket problems; without a listener that would crash the process.
   client.on('error', () => {});
   await client.connect();
-  await client.mailboxOpen(config.folder);
+  try {
+    const boxes = await client.list();
+    const delimiter = boxes.find((b) => b.delimiter)?.delimiter ?? '/';
+    await client.mailboxOpen(toServerPath(config.folder, delimiter));
+  } catch (err) {
+    try { await client.logout(); } catch { /* already gone */ }
+    throw err;
+  }
   return {
     on: (event, cb) => { client.on(event, cb); },
     close: async () => {
@@ -45,7 +71,7 @@ export function startInboundWatcher({
   let fingerprint = null;     // fingerprint of the connection we hold (or are connecting)
   let password = '';
   let backoff = WATCH.backoffStartMs;
-  let retryTimer = null, debounceTimer = null, configTimer = null;
+  let retryTimer = null, debounceTimer = null, configTimer = null, busyTimer = null, stableTimer = null;
   let chain = Promise.resolve();
 
   const clear = (t) => { if (t) timers.clearTimeout(t); };
@@ -54,17 +80,35 @@ export function startInboundWatcher({
     const c = conn;
     conn = null; connGen++; fingerprint = null;
     clear(debounceTimer); debounceTimer = null;
+    clear(busyTimer); busyTimer = null;
+    clear(stableTimer); stableTimer = null;
     if (c) { try { await c.close(); } catch { /* ignore */ } }
   }
 
-  async function push() {
-    debounceTimer = null;
+  /** Asks the app for a check; repeats it (busyRetries times) while another check holds the lease. */
+  async function push(attempt = 0) {
     try {
       const res = await fetchImpl(`${baseUrl}/api/cron/inbound-email?trigger=push`, { method: 'POST', headers: auth });
-      if (!res.ok) log(`[inbound-watcher] push -> HTTP ${res.status}`);
+      if (!res.ok) { log(`[inbound-watcher] push -> HTTP ${res.status}`); return; }
+      let body = null;
+      try { body = await res.json(); } catch { /* not JSON: nothing to read */ }
+      if (body?.status === 'skipped' && body?.reason === 'busy' && attempt < WATCH.busyRetries && !stopped) {
+        clear(busyTimer);
+        busyTimer = timers.setTimeout(() => { busyTimer = null; void push(attempt + 1); }, WATCH.busyRetryMs);
+      }
     } catch (err) {
       log(`[inbound-watcher] push failed: ${errText(err, password)}`);
     }
+  }
+
+  /** Trailing debounce: every call restarts the window; a newer push replaces a pending busy retry. */
+  function schedulePush(delay) {
+    clear(debounceTimer);
+    debounceTimer = timers.setTimeout(() => {
+      debounceTimer = null;
+      clear(busyTimer); busyTimer = null;
+      void push();
+    }, delay);
   }
 
   function scheduleRetry() {
@@ -115,18 +159,26 @@ export function startInboundWatcher({
         const old = conn;
         conn = null; connGen++;
         clear(debounceTimer); debounceTimer = null;
+        clear(stableTimer); stableTimer = null;
         if (old) old.close().catch(() => {});
         scheduleRetry();
       };
       c.on('exists', () => {
         if (gen !== connGen) return;
-        clear(debounceTimer); // trailing debounce: every new message restarts the window
-        debounceTimer = timers.setTimeout(push, WATCH.debounceMs);
+        schedulePush(WATCH.debounceMs);
       });
       c.on('close', lost('closed'));
       c.on('error', lost('error'));
-      backoff = WATCH.backoffStartMs;
+      // Only a connection that stays up resets the backoff (a server that drops every
+      // connection at once must not be hammered every 5 s).
+      clear(stableTimer);
+      stableTimer = timers.setTimeout(() => {
+        stableTimer = null;
+        if (gen === connGen) backoff = WATCH.backoffStartMs;
+      }, WATCH.stableMs);
       log('[inbound-watcher] connected, waiting for mail');
+      // Mail that arrived while switched off or reconnecting raised no event: check once now.
+      schedulePush(0);
     } catch (err) {
       if (gen !== connGen) return;
       log(`[inbound-watcher] connect failed: ${errText(err, password)}`);

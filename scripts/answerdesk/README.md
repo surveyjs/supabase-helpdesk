@@ -183,9 +183,9 @@ if an `adimport` schema already exists.
 4. Switch Admin > Email to IMAP with "Unprocessed mail received since" the export date. Mail that
    was already imported (its own Message-ID is in `ticket_email_references`) is accepted without a
    new ticket or post, so reading from the export date does not duplicate tickets.
-5. Run Test connection, then Check now. Test connection also shows which server added the newest
-   message's `Authentication-Results` header; enter it as the trusted server so only that
-   server's header verifies staff senders.
+5. Run Test connection, then Check now. Mail is always handled with customer rights, including
+   mail from staff addresses. Mail from a staff address can only reply to tickets that person
+   opened; anything else becomes a new ticket. Agents answer customers in the helpdesk.
 
 ## Other tools
 

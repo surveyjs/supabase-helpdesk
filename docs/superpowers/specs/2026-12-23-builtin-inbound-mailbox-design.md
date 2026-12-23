@@ -34,7 +34,7 @@ over from AnswerDesk, whose ~21k tickets are already imported into production.
    - The admin chooses where reading starts the first time: only mail arriving from now on, or the unprocessed mail received since a chosen date. That covers mail that arrived between the AnswerDesk export and switch-on.
    - When incoming mail is switched off and on again, all mail that arrived in between and is still unprocessed is read (owner).
 6. **Replies to old AnswerDesk notification emails** join the imported ticket instead of opening a new one.
-7. **Forged staff mail:** a forged From address can't let an outsider act with an agent's or admin's rights.
+7. **Forged staff mail:** a forged From address can't let an outsider act with an agent's or admin's rights. Owner decision 2026-12-23: incoming mail never gives staff rights, so there is nothing to forge (see *Email never gives staff rights*).
 
 ## Non-goals
 
@@ -168,9 +168,8 @@ The first time a mailbox is switched on, before anything is read:
   - An outage, when the mailbox is unreachable, simply catches up as well.
   - Only a *different* mailbox (another host, user or folder) asks for a start point again.
 - **Replies to AnswerDesk emails** are matched to the imported ticket by their `In-Reply-To` / `References` headers (see *Threading*).
-- **Mail from an agent's or admin's address** is acted on with staff rights only when the host's `Authentication-Results` shows it passed (`dmarc=pass`, or `dkim=pass` / `spf=pass` aligned with the From domain).
-  - Otherwise it is handled as a customer would be (owner agreed): no posting on tickets the sender didn't create, no staff-only actions.
-  - Mail from customers is processed as today, whether the header is present or not.
+- **Mail from an agent's or admin's address** is always handled with customer rights, in IMAP and webhook mode alike (owner decision 2026-12-23). Mail from a staff address can only reply to tickets that person opened; anything else becomes a new ticket. Agents answer customers in the helpdesk.
+  - Mail from customers is processed as today.
 - **Processed mail** (new ticket, reply, or an auto-reply sent to an unknown, blocked, or rate-limited sender) is moved to the Processed folder.
 - **Skipped mail** is moved to the Skipped folder, and no auto-reply is sent. This covers:
   - bounces;
@@ -245,15 +244,12 @@ The first time a mailbox is switched on, before anything is read:
       - the content type is `multipart/report`;
       - the From address equals our SMTP sender or support address;
       - the host's `Authentication-Results` shows `dmarc=fail`.
-   3. **Work out the sender check.** `senderVerified` is true when the host's `Authentication-Results` shows `dmarc=pass`, or `dkim=pass` / `spf=pass` for the From domain.
-      - Only the topmost `Authentication-Results` header counts, because the receiving host adds it and lower ones can be forged.
-      - When the optional setting `imap_authserv_id` ("Trusted Authentication-Results server") is set, only headers whose authserv-id equals it count, and the topmost of those is used; if none matches, the sender is unverified. Test connection shows the authserv-id found on the newest message (ruling R11).
-      - Comments and quoted strings are removed before the header is read; a method counts only at the start of a clause, and `dmarc=pass` needs `header.from` aligned with the From domain.
-      - A missing header means not verified.
+      - For the `dmarc=fail` rule only the topmost `Authentication-Results` header counts, because the receiving host adds it and lower ones can be forged. Comments and quoted strings (also quoted strings inside comments) are removed before the header is read, and a method counts only at the start of a clause. A header that ends inside a comment or quoted string gives no result.
+   3. *(Removed 2026-12-23: there is no sender check. Mail never gives staff rights, so the trusted-server setting `imap_authserv_id` and `senderVerified` are gone.)*
    4. **Map it to `InboundEmailPayload`:**
       - from, subject, text, html and attachments, with sizes checked against the existing upload limits;
       - `messageId`, falling back to `<imap-{uidvalidity}-{uid}@helpdesk.local>` when the header is missing;
-      - the new optional fields `inReplyTo`, `references` and `senderVerified`.
+      - the new optional fields `inReplyTo` and `references`.
    5. **Process it:** call `processInboundEmail(payload)`.
    6. **File it.**
       - **Success, or a skip** → move the message to Processed or Skipped. Folders are created when missing, using the server's hierarchy delimiter from `LIST`.
@@ -263,15 +259,15 @@ The first time a mailbox is switched on, before anything is read:
 
 **Crash safety.** If the process dies after `processInboundEmail` but before the move, the next run processes the same message again. The Message-ID claim (migration 019) returns success without side effects, and the message is then moved. That is why the order is process first, then file.
 
-### Staff rights need a verified sender
+### Email never gives staff rights
 
-Change `processInboundEmail`:
+The owner decided on 2026-12-23 that incoming mail never gives staff rights. This replaces the earlier "verified staff sender" design (an `Authentication-Results` check and a trusted-server setting): email-level verification can be forged, and posing as staff by email would let an outsider post under an agent's name, stop the first-response SLA timer, and skip spam screening and rate limits.
 
-- **Unverified staff mail.** When the sender's profile is an agent or admin and `payload.senderVerified === false`, the mail is handled with **customer rights** (owner agreed):
-  - It may reply only to a ticket that profile created, under the same checks a customer reply gets.
-  - Otherwise it opens a new ticket.
-  - The agent-only paths (posting on others' tickets, private posts) are not used.
-- **Unchanged cases.** When `senderVerified` is `undefined` (the webhook, whose provider does its own checks), behaviour is as today.
+Change `processInboundEmail`, for IMAP and webhook mode alike (the webhook used to give staff rights with no check):
+
+- Mail from an agent's or admin's address is handled with **customer rights**: the duplicate rule, auto-reopen, customer notifications, the rate limit and spam screening. It never stops the first-response timer.
+- Mail from a staff address can only reply to tickets that person opened; anything else becomes a new ticket. Agents answer customers in the helpdesk. This covers public tickets, followed tickets and teammates' tickets too: a post there would show the agent's name and badge to customers, so a forged From could speak for an agent. The new ticket keeps the mail from being lost.
+- Customers keep the current reply rules: creator, follower, teammate, or a public ticket. A customer's mail where it may not reply is discarded, as today.
 
 ### Threading
 
@@ -334,7 +330,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 
 - **Unit tests:**
   - `classifyInbound`: one case per rule, plus normal mail and a real out-of-office.
-  - `senderVerified`: pass, fail, missing, forged lower header, a different domain.
+  - the `dmarc=fail` rule: topmost header only, comments and quoted strings (including a quoted string that tries to close a comment), unterminated values.
   - `toPayload`: text-only, HTML-only, attachments, missing Message-ID, encoded subjects.
   - **The fetch run against a fake IMAP client:**
     - start `now` and `since`;
@@ -347,9 +343,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
     - the batch limit;
     - not due, and off.
   - **`processInboundEmail`:**
-    - unverified agent mail gets customer rights;
-    - verified agent mail gets agent rights;
-    - `undefined` keeps today's behaviour;
+    - agent and admin mail gets customer rights and replies only on tickets that person opened (public, followed and private tickets otherwise open a new ticket), in webhook and IMAP mode;
     - header threading by our Message-ID and by `ticket_email_references`.
   - **Watcher with a fake client:** reconnect, debounce, backoff, stop on mode change.
   - **Routes:** auth and triggers.
@@ -383,7 +377,6 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 - Folder names and their defaults.
 - Threading by our own Message-IDs and a `ticket_email_references` table.
 - **Matching AnswerDesk replies** by imported Message-IDs. Their subjects can't be used, because AnswerDesk numbers weren't kept.
-- **What counts as a verified staff sender:** the topmost `Authentication-Results` with DMARC, DKIM or SPF passing for the From domain. "Customer rights" is defined as in *Staff rights*.
 - Mail with `dmarc=fail` is skipped for everyone.
 - **UIDVALIDITY change** → a "since" start at the last success minus one day.
 - **Mode changes during a run:** the run stops without filing. A message that `processInboundEmail` accepted only because inbound was off must not be moved to Processed.
@@ -393,4 +386,4 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 
 ## Open questions for the owner
 
-None left from the review. Answered by the owner: the mailbox is AnswerDesk's; the staff sender check as proposed; switching off and on reads all unprocessed mail; auth mail deferred (stays in `.env` for now).
+None left from the review. Answered by the owner: the mailbox is AnswerDesk's; switching off and on reads all unprocessed mail; auth mail deferred (stays in `.env` for now). The staff sender check was first approved as proposed, then replaced on 2026-12-23: incoming mail never gives staff rights (see *Email never gives staff rights*).

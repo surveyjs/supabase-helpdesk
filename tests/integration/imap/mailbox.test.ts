@@ -27,7 +27,7 @@ const settings: IncomingMailSettings = {
   imap: {
     host: HOST, port: IMAP_PORT, tls: false, username: USER,
     folder: 'INBOX', processedFolder: 'HelpDesk/Processed', skippedFolder: 'HelpDesk/Skipped',
-    fetchMode: 'poll', pollSeconds: 60, authservId: '',
+    fetchMode: 'poll', pollSeconds: 60,
   },
 };
 

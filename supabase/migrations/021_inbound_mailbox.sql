@@ -29,12 +29,13 @@ INSERT INTO public.app_settings (key, value) VALUES
   ('imap_processed_folder', 'HelpDesk/Processed'),
   ('imap_skipped_folder', 'HelpDesk/Skipped'),
   ('imap_fetch_mode', 'poll'),
-  ('imap_poll_seconds', '60'),
-  -- Trusted Authentication-Results server (authserv-id); empty = trust the topmost header.
-  ('imap_authserv_id', '')
+  ('imap_poll_seconds', '60')
 ON CONFLICT (key) DO NOTHING;
 
 DELETE FROM public.app_settings WHERE key = 'inbound_email_enabled';
+-- An earlier draft of this migration seeded a trusted Authentication-Results server; incoming
+-- mail never gives staff rights, so the setting is gone.
+DELETE FROM public.app_settings WHERE key = 'imap_authserv_id';
 
 -- 4. SMTP password -> Vault
 DO $$

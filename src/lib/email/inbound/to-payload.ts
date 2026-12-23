@@ -1,7 +1,6 @@
 import type { ParsedMail } from 'mailparser';
 import type { InboundAttachment, InboundEmailPayload } from '@/lib/actions/inbound-email';
 import type { MailHeaders } from './classify';
-import { senderAuth } from './sender-auth';
 
 // Default cap; the real per-install limit (app_settings.max_file_size_mb) is enforced again
 // when the payload is processed, and callers may pass it in via opts.maxAttachmentBytes.
@@ -32,7 +31,7 @@ export function fallbackMessageId(uidValidity: number, uid: number): string {
 
 export function toPayload(
   parsed: ParsedMail,
-  opts: { fallbackMessageId: string; maxAttachmentBytes?: number; authservId?: string },
+  opts: { fallbackMessageId: string; maxAttachmentBytes?: number },
 ): InboundEmailPayload | null {
   const from = parsed.from?.value?.[0]?.address?.trim();
   if (!from) return null;
@@ -59,7 +58,6 @@ export function toPayload(
     messageId: parsed.messageId || opts.fallbackMessageId,
     inReplyTo: parsed.inReplyTo || undefined,
     references: Array.isArray(refs) ? refs : refs ? [refs] : [],
-    senderVerified: senderAuth(headerView(parsed), from, { authservId: opts.authservId }).verified,
     attachments,
   };
 }

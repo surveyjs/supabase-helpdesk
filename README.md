@@ -81,7 +81,9 @@ A full-featured customer-support ticket system built with **Next.js 16**, **Supa
   *Check now*. Requires the `scheduler` container to run (see `deploy/README.md`)
 - Webhook (optional): for a provider's inbound-mail service, `POST /api/inbound-email` with
   `Authorization: Bearer <INBOUND_EMAIL_WEBHOOK_SECRET>`
-- Create tickets and replies via email
+- Create tickets and replies via email. Mail is always handled with customer rights, including
+  mail from staff addresses. Mail from a staff address can only reply to tickets that person
+  opened; anything else becomes a new ticket. Agents answer customers in the helpdesk
 - Attachment handling and signature stripping
 - Unknown sender auto-replies with rate limiting
 - Blocked user and duplicate ticket rejection

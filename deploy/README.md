@@ -83,9 +83,10 @@ section 10) into an empty directory, e.g. `/opt/helpdesk`, and run everything be
      itself, through the `scheduler` container) or **Webhook** (optional, for a provider's
      inbound-mail service: set `INBOUND_EMAIL_WEBHOOK_SECRET` in `.env` and point the provider at
      `APP_URL/api/inbound-email` with `Authorization: Bearer <secret>`).
-   - For IMAP, set *Trusted Authentication-Results server* to the server that stamps your
-     mailbox's mail (*Test connection* shows it). Until it is set, staff senders are verified by the
-     topmost `Authentication-Results` header. "Use TLS" on a port other than 993 requires STARTTLS.
+   - Mail is always handled with customer rights, including mail from staff addresses. Mail from
+     a staff address can only reply to tickets that person opened; anything else becomes a new
+     ticket. Agents answer customers in the helpdesk.
+   - For IMAP, "Use TLS" on a port other than 993 requires STARTTLS.
 
 ## 3. Install — external Supabase
 

@@ -11,9 +11,13 @@ export interface MailboxStateStore {
   read(): Promise<MailboxState>;
   tryLease(owner: string, seconds: number): Promise<boolean>;
   releaseLease(owner: string): Promise<void>;
-  /** Stores the mailbox and its start choice; clears uidValidity/nextUid. */
+  /** Stores the mailbox and its start choice; clears uidValidity/nextUid and every failure row. */
   setStart(fingerprint: string, startMode: 'now' | 'since', startSince: string | null): Promise<void>;
-  setPosition(uidValidity: number, nextUid: number): Promise<void>;
+  /**
+   * Writes the read position only while `fingerprint` is still the stored mailbox, so a run
+   * cannot overwrite a mailbox change saved under it. Returns false when nothing was written.
+   */
+  setPosition(fingerprint: string, uidValidity: number, nextUid: number): Promise<boolean>;
   /**
    * ok → also lastSuccessAt; a failed check keeps the previous lastSuccessAt.
    * `error` is stored as lastError either way (an ok run may carry a warning).
@@ -21,9 +25,11 @@ export interface MailboxStateStore {
   recordCheck(r: { at: Date; ok: boolean; error: string | null; newCount: number }): Promise<void>;
   /** uid → attempts */
   failures(uidValidity: number): Promise<Map<number, number>>;
-  /** Returns the new number of attempts. */
-  recordFailure(uidValidity: number, uid: number, error: string): Promise<number>;
+  /** Returns the new number of attempts, or null (nothing written) when `fingerprint` is no longer the stored mailbox. */
+  recordFailure(fingerprint: string, uidValidity: number, uid: number, error: string): Promise<number | null>;
   clearFailure(uidValidity: number, uid: number): Promise<void>;
+  /** Deletes failure rows of every other UIDVALIDITY (after re-positioning). */
+  dropFailuresExcept(uidValidity: number): Promise<void>;
 }
 
 type StateRow = {
@@ -80,10 +86,18 @@ export function supabaseMailboxStore(client: SupabaseClient = createServiceRoleC
         config_fingerprint: fingerprint, start_mode: startMode, start_since: startSince,
         uidvalidity: null, next_uid: null,
       });
+      // Failure rows are keyed by (uidvalidity, uid) only: a new mailbox must not inherit them.
+      const { error } = await client.from('inbound_mailbox_failures').delete().not('uid', 'is', null);
+      if (error) fail('failure reset', error);
     },
 
-    async setPosition(uidValidity, nextUid) {
-      await updateState('position', { uidvalidity: uidValidity, next_uid: nextUid });
+    async setPosition(fingerprint, uidValidity, nextUid) {
+      const { data, error } = await client.from('inbound_mailbox_state')
+        .update({ uidvalidity: uidValidity, next_uid: nextUid })
+        .eq('id', 1).eq('config_fingerprint', fingerprint)
+        .select('id');
+      if (error) fail('position', error);
+      return (data ?? []).length > 0;
     },
 
     async recordCheck(r) {
@@ -102,8 +116,14 @@ export function supabaseMailboxStore(client: SupabaseClient = createServiceRoleC
       return new Map((data ?? []).map((r) => [Number(r.uid), Number(r.attempts)]));
     },
 
-    // Read-then-write is safe: only the lease holder writes failure rows.
-    async recordFailure(uidValidity, uid, message) {
+    // Read-then-write: only the lease holder writes failure rows. The fingerprint check is
+    // not atomic with the write, but setStart deletes all rows after changing the mailbox.
+    async recordFailure(fingerprint, uidValidity, uid, message) {
+      const { data: state, error: stateError } = await client
+        .from('inbound_mailbox_state').select('config_fingerprint').eq('id', 1).single();
+      if (stateError) fail('read', stateError);
+      if (state?.config_fingerprint !== fingerprint) return null;
+
       const { data, error } = await client
         .from('inbound_mailbox_failures').select('attempts')
         .eq('uidvalidity', uidValidity).eq('uid', uid).maybeSingle();
@@ -120,6 +140,11 @@ export function supabaseMailboxStore(client: SupabaseClient = createServiceRoleC
       const { error } = await client
         .from('inbound_mailbox_failures').delete().eq('uidvalidity', uidValidity).eq('uid', uid);
       if (error) fail('failure clear', error);
+    },
+
+    async dropFailuresExcept(uidValidity) {
+      const { error } = await client.from('inbound_mailbox_failures').delete().neq('uidvalidity', uidValidity);
+      if (error) fail('failure cleanup', error);
     },
   };
 }

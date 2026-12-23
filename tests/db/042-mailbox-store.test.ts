@@ -22,7 +22,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await svc.from('inbound_mailbox_failures').delete().eq('uidvalidity', TEST_UIDVALIDITY);
+  await svc.from('inbound_mailbox_failures').delete().in('uidvalidity', [TEST_UIDVALIDITY, TEST_UIDVALIDITY + 1]);
   if (saved) {
     const { error } = await svc.from('inbound_mailbox_state').update(saved).eq('id', 1);
     if (error) throw new Error(error.message);
@@ -30,9 +30,12 @@ afterAll(async () => {
 });
 
 describe('supabaseMailboxStore (042)', () => {
-  it('setStart stores the fingerprint and start, and clears the position', async () => {
-    await store.setPosition(11, 22);
+  it('setStart stores the fingerprint and start, and clears the position and all failure rows', async () => {
+    await store.setStart('fp-test', 'now', null);
+    expect(await store.setPosition('fp-test', 11, 22)).toBe(true);
+    expect(await store.recordFailure('fp-test', TEST_UIDVALIDITY, 9, 'x')).toBe(1);
     await store.setStart('fp-test', 'since', '2026-12-01');
+    expect((await store.failures(TEST_UIDVALIDITY)).size).toBe(0);
     const s = await store.read();
     expect(s).toMatchObject({
       fingerprint: 'fp-test', startMode: 'since', startSince: '2026-12-01', uidValidity: null, nextUid: null,
@@ -42,9 +45,12 @@ describe('supabaseMailboxStore (042)', () => {
     expect(await store.read()).toMatchObject({ fingerprint: 'fp-test-2', startMode: 'now', startSince: null });
   });
 
-  it('setPosition stores UIDVALIDITY and next UID', async () => {
-    await store.setPosition(TEST_UIDVALIDITY, 345);
+  it('setPosition stores UIDVALIDITY and next UID only for the current mailbox', async () => {
+    expect(await store.setPosition('fp-test-2', TEST_UIDVALIDITY, 345)).toBe(true);
     expect(await store.read()).toMatchObject({ uidValidity: TEST_UIDVALIDITY, nextUid: 345 });
+
+    expect(await store.setPosition('another-mailbox', TEST_UIDVALIDITY, 999)).toBe(false);
+    expect(await store.read()).toMatchObject({ fingerprint: 'fp-test-2', nextUid: 345 });
   });
 
   it('recordCheck ok sets last_success_at; an error keeps the previous one', async () => {
@@ -74,9 +80,12 @@ describe('supabaseMailboxStore (042)', () => {
   });
 
   it('recordFailure counts attempts; failures lists them; clearFailure removes one', async () => {
-    expect(await store.recordFailure(TEST_UIDVALIDITY, 5, 'first')).toBe(1);
-    expect(await store.recordFailure(TEST_UIDVALIDITY, 5, 'second')).toBe(2);
-    expect(await store.recordFailure(TEST_UIDVALIDITY, 6, 'other')).toBe(1);
+    const fp = (await store.read()).fingerprint!;
+    expect(await store.recordFailure(fp, TEST_UIDVALIDITY, 5, 'first')).toBe(1);
+    expect(await store.recordFailure(fp, TEST_UIDVALIDITY, 5, 'second')).toBe(2);
+    expect(await store.recordFailure(fp, TEST_UIDVALIDITY, 6, 'other')).toBe(1);
+    // A run for a mailbox that is no longer current writes nothing.
+    expect(await store.recordFailure('another-mailbox', TEST_UIDVALIDITY, 7, 'stale')).toBeNull();
 
     const { data } = await svc.from('inbound_mailbox_failures')
       .select('last_error').eq('uidvalidity', TEST_UIDVALIDITY).eq('uid', 5).single();
@@ -86,6 +95,12 @@ describe('supabaseMailboxStore (042)', () => {
     expect((await store.failures(TEST_UIDVALIDITY + 1)).size).toBe(0);
 
     await store.clearFailure(TEST_UIDVALIDITY, 5);
+    expect(await store.failures(TEST_UIDVALIDITY)).toEqual(new Map([[6, 1]]));
+
+    // Re-positioning drops rows of every other UIDVALIDITY.
+    expect(await store.recordFailure(fp, TEST_UIDVALIDITY + 1, 1, 'other numbering')).toBe(1);
+    await store.dropFailuresExcept(TEST_UIDVALIDITY);
+    expect((await store.failures(TEST_UIDVALIDITY + 1)).size).toBe(0);
     expect(await store.failures(TEST_UIDVALIDITY)).toEqual(new Map([[6, 1]]));
   });
 

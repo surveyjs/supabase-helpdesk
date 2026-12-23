@@ -306,14 +306,78 @@ describe('runMailboxCheck', () => {
     expect(t.process).not.toHaveBeenCalled();
   });
 
+  it('failure rows of a previous mailbox are never retried in a new one', async () => {
+    // The old mailbox left a failure row; the new one happens to report the same UIDVALIDITY.
+    const t = setup({ state: { fingerprint: 'old-mailbox', uidValidity: 1, nextUid: 2 } });
+    t.store.failureRows.set('1:1', 1);
+    t.add(1);
+    await t.store.setStart(FP, 'now', null); // the admin saves the new mailbox
+    expect(t.store.failureRows.size).toBe(0);
+
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', baselined: true });
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', processed: 0, failed: 0 });
+    expect(t.process).not.toHaveBeenCalled();
+    expect(t.inbox()).toEqual([1]);
+  });
+
+  it('positioning drops failure rows of another UIDVALIDITY', async () => {
+    const t = setup({ state: { uidValidity: null, nextUid: null }, box: { uidValidity: 9 } });
+    t.store.failureRows.set('3:1', 1);
+    t.store.failureRows.set('9:1', 1);
+    expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', baselined: true });
+    expect([...t.store.failureRows.keys()]).toEqual(['9:1']);
+  });
+
+  it('a mailbox change saved during the run is not overwritten', async () => {
+    // Saved while a message is being processed (success path).
+    const t = setup();
+    t.add(1); t.add(2);
+    t.process.mockImplementation(async (p: InboundEmailPayload) => {
+      t.payloads.push(p);
+      await t.store.setStart('new-mailbox', 'since', '2026-12-01');
+      return { success: true };
+    });
+    expect(await runMailboxCheck('manual', t.deps)).toEqual({ status: 'skipped', reason: 'changed' });
+    expect(t.store.state).toMatchObject({
+      fingerprint: 'new-mailbox', startMode: 'since', startSince: '2026-12-01', uidValidity: null, nextUid: null,
+    });
+    expect(t.process).toHaveBeenCalledTimes(1);
+    expect(t.store.leaseOwner).toBeNull();
+
+    // Saved while a message is being processed (failure path): no failure row is written.
+    const u = setup();
+    u.add(1);
+    u.process.mockImplementation(async () => {
+      await u.store.setStart('new-mailbox', 'now', null);
+      return { success: false, error: 'boom' };
+    });
+    expect(await runMailboxCheck('manual', u.deps)).toEqual({ status: 'skipped', reason: 'changed' });
+    expect(u.store.state).toMatchObject({ fingerprint: 'new-mailbox', uidValidity: null, nextUid: null });
+    expect(u.store.failureRows.size).toBe(0);
+    expect(u.inbox()).toEqual([1]);
+
+    // Saved while a skipped message is being filed.
+    const v = setup();
+    v.add(1, mail(1, { headers: 'Auto-Submitted: auto-replied' }));
+    const realMove = v.client.moveTo;
+    v.client.moveTo = vi.fn(async (uid: number, folder: string) => {
+      await v.store.setStart('new-mailbox', 'now', null);
+      return realMove(uid, folder);
+    });
+    expect(await runMailboxCheck('manual', v.deps)).toEqual({ status: 'skipped', reason: 'changed' });
+    expect(v.store.state).toMatchObject({ fingerprint: 'new-mailbox', uidValidity: null, nextUid: null });
+  });
+
   it('UIDVALIDITY change re-reads mail since the last success minus one day', async () => {
     const lastSuccess = new Date('2026-12-20T12:00:00Z');
     const t = setup({ state: { uidValidity: 1, nextUid: 50, lastSuccessAt: lastSuccess }, box: { uidValidity: 2 } });
     t.add(1, mail(1), new Date('2026-12-18T09:00:00Z'));
     t.add(2, mail(2), new Date('2026-12-19T13:00:00Z'));
     t.add(3, mail(3), new Date('2026-12-21T09:00:00Z'));
+    t.store.failureRows.set('1:1', 2); // from the old numbering: dropped on re-positioning
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await runMailboxCheck('manual', t.deps)).toMatchObject({ status: 'ok', baselined: false, processed: 2 });
+    expect(t.store.failureRows.size).toBe(0);
     warn.mockRestore();
     expect(t.client.searchUids).toHaveBeenCalledWith({ since: new Date('2026-12-19T12:00:00Z') });
     expect(t.payloads.map((p) => p.messageId)).toEqual(['<m2@example.org>', '<m3@example.org>']);

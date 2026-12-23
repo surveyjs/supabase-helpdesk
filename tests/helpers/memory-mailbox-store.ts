@@ -32,9 +32,12 @@ export function memoryMailboxStore(init: Partial<MailboxState> = {}): MemoryMail
     },
     async setStart(fingerprint, startMode, startSince) {
       store.state = { ...store.state, fingerprint, startMode, startSince, uidValidity: null, nextUid: null };
+      store.failureRows.clear();
     },
-    async setPosition(uidValidity, nextUid) {
+    async setPosition(fingerprint, uidValidity, nextUid) {
+      if (store.state.fingerprint !== fingerprint) return false;
       store.state = { ...store.state, uidValidity, nextUid };
+      return true;
     },
     async recordCheck(r) {
       store.state = {
@@ -53,7 +56,8 @@ export function memoryMailboxStore(init: Partial<MailboxState> = {}): MemoryMail
       }
       return out;
     },
-    async recordFailure(uidValidity, uid) {
+    async recordFailure(fingerprint, uidValidity, uid) {
+      if (store.state.fingerprint !== fingerprint) return null;
       const key = `${uidValidity}:${uid}`;
       const attempts = (store.failureRows.get(key) ?? 0) + 1;
       store.failureRows.set(key, attempts);
@@ -61,6 +65,11 @@ export function memoryMailboxStore(init: Partial<MailboxState> = {}): MemoryMail
     },
     async clearFailure(uidValidity, uid) {
       store.failureRows.delete(`${uidValidity}:${uid}`);
+    },
+    async dropFailuresExcept(uidValidity) {
+      for (const key of [...store.failureRows.keys()]) {
+        if (Number(key.split(':')[0]) !== uidValidity) store.failureRows.delete(key);
+      }
     },
   };
   return store;

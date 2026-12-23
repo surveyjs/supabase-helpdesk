@@ -124,15 +124,21 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
     // --- Read position ---
     let nextUid: number;
     let warning: string | null = null;
+    /** Position writes are tied to this run's mailbox; a change saved meanwhile ends the run. */
+    const savePosition = async (next: number) => {
+      if (!(await store.setPosition(fp, uidValidity, next))) throw new SettingsChanged();
+    };
     const startSince = async (since: Date) => {
       const uids = await mailbox.searchUids({ since });
       const next = uids.length > 0 ? uids.reduce((a, b) => Math.min(a, b)) : uidNext;
-      await store.setPosition(uidValidity, next);
+      await savePosition(next);
+      await store.dropFailuresExcept(uidValidity);
       return next;
     };
     if (state.uidValidity === null || state.nextUid === null) {
       if (state.startMode !== 'since' || !state.startSince) {
-        await store.setPosition(uidValidity, uidNext);
+        await savePosition(uidNext);
+        await store.dropFailuresExcept(uidValidity);
         await store.recordCheck({ at: deps.now(), ok: true, error: null, newCount: 0 });
         return { status: 'ok', baselined: true, processed: 0, skipped: 0, failed: 0 };
       }
@@ -165,7 +171,8 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
     /** A message that could not be handled: retried next run, moved to Skipped at MAX_ATTEMPTS. */
     const messageFailed = async (uid: number, error: string) => {
       failed++;
-      const attempts = await store.recordFailure(uidValidity, uid, error);
+      const attempts = await store.recordFailure(fp, uidValidity, uid, error);
+      if (attempts === null) throw new SettingsChanged();
       if (attempts >= MAX_ATTEMPTS) {
         console.warn(`[inbound-mail] UID ${uid} failed ${attempts} times (${error}); moving it to ${imap.skippedFolder}`);
         await mailbox.moveTo(uid, imap.skippedFolder);
@@ -175,7 +182,7 @@ export async function runMailboxCheck(trigger: CheckTrigger, overrides: Partial<
     const advance = async (uid: number) => {
       if (uid + 1 > nextUid) {
         nextUid = uid + 1;
-        await store.setPosition(uidValidity, nextUid);
+        await savePosition(nextUid);
       }
     };
 

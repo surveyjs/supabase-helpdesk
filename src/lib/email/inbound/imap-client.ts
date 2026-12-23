@@ -35,8 +35,11 @@ function humanError(err: unknown): Error {
 }
 
 function isAlreadyExists(err: unknown): boolean {
-  const e = err as { serverResponseCode?: string; message?: string };
-  return e?.serverResponseCode === 'ALREADYEXISTS' || /already ?exists/i.test(e?.message ?? '');
+  // GreenMail sends no ALREADYEXISTS code and imapflow's message is just "Command failed";
+  // the reason is only in responseText ("Mailbox X already exists").
+  const e = err as { serverResponseCode?: string; message?: string; responseText?: string };
+  return e?.serverResponseCode === 'ALREADYEXISTS'
+    || /already ?exists/i.test(`${e?.message ?? ''} ${e?.responseText ?? ''}`);
 }
 
 async function connectRaw(login: ImapLogin): Promise<{ client: ImapFlow; delimiter: string }> {

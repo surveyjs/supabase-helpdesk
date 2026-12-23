@@ -63,6 +63,13 @@ describe('imap client adapter', () => {
     expect(inst.messageMove).toHaveBeenCalledWith(7, 'HelpDesk.Processed', { uid: true });
   });
 
+  it('recognises an existing folder from the response text alone (GreenMail style)', async () => {
+    fake.createError = { message: 'Command failed', responseText: 'CREATE failed. Mailbox HelpDesk.Processed already exists.' };
+    const c = await connectImap(login);
+    await expect(c.moveTo(7, 'HelpDesk/Processed')).resolves.toBeUndefined();
+    expect(fake.instances[0].messageMove).toHaveBeenCalled();
+  });
+
   it('opens with numeric uidValidity/uidNext', async () => {
     const c = await connectImap(login);
     expect(await c.open('INBOX')).toEqual({ uidValidity: 42, uidNext: 10 });

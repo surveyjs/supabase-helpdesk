@@ -15,6 +15,8 @@ export async function imapConnect(config) {
     secure: config.tls && config.port === 993,
     auth: { user: config.username, pass: config.password },
     logger: false,
+    // imapflow waits 15 s of quiet before IDLE by default; mail arriving in that gap would not be pushed.
+    autoIdleDelay: 1000,
   });
   // imapflow emits 'error' on socket problems; without a listener that would crash the process.
   client.on('error', () => {});

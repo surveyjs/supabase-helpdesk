@@ -212,7 +212,7 @@
 
 **Files:**
 - Modify: `src/lib/email/send.ts`
-- Modify: `src/lib/actions/admin.ts` (`updateEmailConfig`, `sendTestEmail`, and remove `updateInboundEmailSettings`)
+- Modify: `src/lib/actions/admin.ts` (`updateEmailConfig`, `sendTestEmail`)
 - Modify: `src/app/(main)/admin/email/page.tsx` (stop passing `smtp_password` to the client)
 - Test: `tests/unit/send-email.test.ts`
 
@@ -242,9 +242,8 @@
   - **`updateEmailConfig`:** a non-blank password goes to `setSecret('smtp_password', pw)`, and the column is always written `''`.
   - **`sendTestEmail`:** passes the Vault password, falling back to the column.
   - **`page.tsx`:** stops selecting and passing `smtp_password`; remove it from the `EmailConfig` type in `EmailConfigForm.tsx`.
-  - **Delete `updateInboundEmailSettings`.** Task 11 deletes its only caller.
 
-- [ ] **Step 4: Run** `tests/unit/send-email.test.ts tests/unit/email-notifications.test.ts`. Expected: PASS. Also run `npx tsc --noEmit`, expected exit 0 except for references to the inbound-email page that Task 11 removes; if `tsc` fails only there, defer that page's deletion check to Task 11.
+- [ ] **Step 4: Run** `tests/unit/send-email.test.ts tests/unit/email-notifications.test.ts`. Expected: PASS. Also run `npx tsc --noEmit`; expected exit 0.
 
 - [ ] **Step 5: Commit** `feat(email): SMTP password in Vault; Reply-To from the support address; ticket Message-IDs`
 
@@ -412,6 +411,7 @@
 **Files:**
 - Create: `src/lib/email/inbound/mailbox-state.ts`
 - Create: `src/lib/email/inbound/imap-fetch.ts`
+- Create: `tests/helpers/memory-mailbox-store.ts` (`export function memoryMailboxStore(init?: Partial<MailboxState>): MailboxStateStore & { state: MailboxState; failureRows: Map<string, number>; leaseOwner: string | null }`, also used by Task 12)
 - Test: `tests/unit/mailbox-check.test.ts`
 
 **Interfaces:**
@@ -684,7 +684,7 @@
 - Modify: `src/app/(main)/admin/email/page.tsx`
 - Modify: `src/app/(main)/admin/AdminSidebar.tsx` (remove the Inbound Email link)
 - Replace: `src/app/(main)/admin/inbound-email/page.tsx` → `redirect('/admin/email')`
-- Delete: `src/app/(main)/admin/inbound-email/InboundEmailForm.tsx`, `src/components/features/survey/form-json/admin/inbound-email.json`
+- Delete: `src/app/(main)/admin/inbound-email/InboundEmailForm.tsx`, `src/components/features/survey/form-json/admin/inbound-email.json`, and `updateInboundEmailSettings` in `src/lib/actions/admin.ts` (its only caller is that form)
 - Modify: `tests/e2e/inbound-email.spec.ts`
   - Admin tests move to `/admin/email`.
   - Service-role setup writes `inbound_email_mode='webhook'` instead of `inbound_email_enabled`.
@@ -752,7 +752,7 @@
 - Create: `tests/integration/imap/mailbox.test.ts` (skipped unless `IMAP_IT=1`)
 
 **Interfaces:**
-- Consumes: `connectImap` (Task 6), `runMailboxCheck` (Task 7), with `process` stubbed to record payloads so no app DB is needed, and the in-memory store from the Task 7 tests. Export that store from a test helper: `tests/helpers/memory-mailbox-store.ts`.
+- Consumes: `connectImap` (Task 6), `runMailboxCheck` (Task 7), with `process` stubbed to record payloads so no app DB is needed, and the in-memory store from the Task 7 tests. `memoryMailboxStore` from `tests/helpers/memory-mailbox-store.ts` (Task 7).
 
 - [ ] **Step 1: Write the test** `real server: baseline, deliver, process, move, IDLE push`. It:
   1. Starts with an empty INBOX, then runs a check: `baselined`.
@@ -812,6 +812,12 @@
 - [ ] **Step 2: Run it to verify it fails.** `… tests/unit/answerdesk-email-refs.test.ts`. Expected: FAIL.
 
 - [ ] **Step 3: Implement** the lib, the script, the SQL, the `import.sh` command and the README section ("email-refs: run once after migration 020; prints counts only").
+  - The README also lists the **takeover steps** from the spec's *Rollout* item 3:
+    1. Run `email-refs`.
+    2. Configure and verify SMTP. This is the owner's call: it lifts the "production SMTP stays unconfigured" rule.
+    3. Stop AnswerDesk reading the mailbox, and note the date of its last handled mail.
+    4. Switch Admin › Email to IMAP with "Unprocessed mail received since" that date.
+    5. Run Test connection, then Check now.
 
 - [ ] **Step 4: Run the tests.** Expected: PASS.
 

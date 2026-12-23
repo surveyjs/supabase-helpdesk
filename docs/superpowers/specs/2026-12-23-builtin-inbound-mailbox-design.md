@@ -1,4 +1,4 @@
-# Built-in mailbox and one place for all email settings — design
+# Built-in mailbox: all helpdesk email settings in one place — design
 
 Date: 2026-12-23 · Status: draft, awaiting approval · Branch base: `design-filters`
 
@@ -20,11 +20,6 @@ Microsoft 365 OAuth is not needed.
 **It is the mailbox AnswerDesk reads today** (owner). The helpdesk takes it
 over from AnswerDesk, whose ~21k tickets are already imported into production.
 
-**"All email settings" includes the mail Supabase Auth sends** — sign-up
-confirmation, password reset, invite, magic link, email change (owner: "user
-should be able to set up email credentials in admin UI"). Today those use
-separate `SMTP_*` values in `.env`.
-
 ## Goals
 
 1. The helpdesk connects to an IMAP mailbox and turns new mail into tickets and
@@ -39,8 +34,7 @@ separate `SMTP_*` values in `.env`.
    - The admin chooses where reading starts the first time: only mail arriving from now on, or the unprocessed mail received since a chosen date. That covers mail that arrived between the AnswerDesk export and switch-on.
    - When incoming mail is switched off and on again, all mail that arrived in between and is still unprocessed is read (owner).
 6. **Replies to old AnswerDesk notification emails** join the imported ticket instead of opening a new one.
-7. **Auth mail:** Supabase Auth emails go out through the SMTP account set in Admin › Email, so `.env` no longer needs SMTP settings.
-8. **Forged staff mail:** a forged From address can't let an outsider act with an agent's or admin's rights.
+7. **Forged staff mail:** a forged From address can't let an outsider act with an agent's or admin's rights.
 
 ## Non-goals
 
@@ -49,15 +43,16 @@ separate `SMTP_*` values in `.env`.
   "please register" auto-reply (AnswerDesk used to auto-create users; that is
   out of scope here).
 - Removing the webhook: it stays as an option.
-- Changing *which* auth emails exist or when Supabase Auth sends them — only
-  *how* they are delivered and where their text is edited.
+- **Auth mail** (sign-up confirmation, password reset, invite, magic link,
+  email change), which Supabase Auth sends with the `.env` `SMTP_*` settings.
+  Deferred by the owner (2026-12-23): not needed now. When it is wanted, the
+  route is GoTrue's Send Email Hook calling the app, which then sends with the
+  Admin › Email SMTP account.
 
 ## Anti-goals (would make this a failure even if it "works")
 
 - Old inbox content (already handled by AnswerDesk) becoming tickets on first
   switch-on.
-- Sign-up / password-reset mail silently not delivered after the switch to the
-  app (users locked out).
 - Auto-replies sent to bounces, out-of-office replies, mailing lists, or our own
   notifications — mail loops.
 - A message processed twice (two tickets / two posts) because a timed check and
@@ -95,11 +90,6 @@ separate `SMTP_*` values in `.env`.
   and `mailparser` (MIME → text/html/attachments), both from the same author.
 - Production currently holds real migrated data and must keep sending no mail;
   the feature must default to **off** and a migration must not turn it on.
-- **Supabase Auth:**
-  - **Version and settings.** Self-hosted deploys run `supabase/gotrue:v2.197.0` (`deploy/supabase/docker-compose.yml`), which gets its mail settings from `GOTRUE_SMTP_*` set from `.env` `SMTP_*` and read only at start-up. The app can't change them while it runs.
-  - **The send-email hook.** This GoTrue version has a *Send Email Hook* (`GOTRUE_HOOK_SEND_EMAIL_ENABLED`, `_URI`, `_SECRETS`, signed per Standard Webhooks). When it's on, GoTrue sends nothing itself and POSTs every auth email to that URI instead. The compose file already has these lines, commented out.
-  - **Local dev and Supabase Cloud.** Local dev (Supabase CLI) configures the same hook in `supabase/config.toml` `[auth.hook.send_email]`, and Supabase Cloud in its dashboard (Auth Hooks).
-  - **Production use.** Production signs users in with SurveyJS SSO only, and email autoconfirm is on, so auth mail is rare there. But the bootstrap password account and any built-in-auth deploys rely on recovery and invite mail.
 - **AnswerDesk import:**
   - **Ticket numbers.** AnswerDesk ticket numbers (`FriendlyId`, `T123`) were *dropped*, so imported tickets have new numbers. Matching AnswerDesk subjects by number is therefore impossible.
   - **Message-IDs.** The source export has `EmailReferences` (22,176 rows, `(MimeMessageId, Ticket_Id)`: Message-IDs of the mail on each ticket) and `EmailPosts` (80,882 rows of per-post email metadata, including MIME Message-IDs). Neither was imported. The importer's side schema `adimport` on the server keeps the source-ticket-UUID → new-id map (`scripts/answerdesk/`).
@@ -123,15 +113,6 @@ separate `SMTP_*` values in `.env`.
   - Clean isolation.
   - But it's a third service to deploy and monitor, and it would need its own copy of, or a separate build of, the ticket logic.
 
-**How auth mail gets the admin's SMTP settings** (the owner asked for the
-settings in the admin UI; this design picks the way):
-
-- **Send Email Hook → the app sends. (Chosen.)**
-  - GoTrue POSTs each auth email to an app endpoint, and the app sends it through the Admin › Email SMTP account with editable templates.
-  - Works the same self-hosted, local and on Supabase Cloud. GoTrue needs no restart when SMTP settings change.
-- **The app rewrites `.env` and restarts the auth container.** Rejected: it needs Docker-socket access from the web app, doesn't work on Supabase Cloud, and restarts sign-in for everyone.
-- **Show the `.env` values read-only.** Rejected by the owner.
-
 ## What the admin sees (agreed with the owner)
 
 One page, **Admin › Email** (`/admin/email`):
@@ -140,8 +121,6 @@ One page, **Admin › Email** (`/admin/email`):
 Outgoing mail (SMTP)
   Server [smtp.yourhost.com]  Port [587]  User [support@…]  Password [••••]
   Sender [support@example.com]  Name [Example Support]   [Send test email]
-  Used for ticket notifications and for sign-up / password-reset mail.
-  Auth mail: ✓ delivered by the helpdesk   (or ⚠ not connected — how to fix)
 
 Incoming mail
   Receive mail:  ( ) Off   (•) From a mailbox (IMAP)   ( ) Webhook
@@ -314,29 +293,6 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 - **Data handling.** The step runs over real data. Write and test it against the schema and a synthetic fixture, and report counts only.
 - **AnswerDesk's own outgoing Message-ID format** isn't known from the docs. If its notifications' Message-IDs weren't recorded in these tables, those replies fall back to opening a new ticket. The import step reports how many notification-type ids exist, so this can be judged.
 
-### Auth mail through the app (Send Email Hook)
-
-- **New endpoint `POST /api/auth/send-email`.**
-  - It verifies the Standard Webhooks signature with the hook secret (`SEND_EMAIL_HOOK_SECRET`, format `v1,whsec_…`), using the `standardwebhooks` package or an equivalent small HMAC check.
-  - Unsigned or bad requests get 401.
-- **Payload.** GoTrue sends `{ user, email_data: { token, token_hash, redirect_to, email_action_type, site_url, token_new, token_hash_new } }`.
-- **Emails covered.** The app renders and sends one email per `email_action_type`: `signup`, `recovery`, `invite`, `magiclink`, `email_change` (current and new address when both hashes are present), `reauthentication`, and `email` / OTP if present.
-- **Confirmation links** are built the way GoTrue's defaults build them: `{API_EXTERNAL_URL}/auth/v1/verify?token={token_hash}&type={type}&redirect_to={redirect_to}`. Check this against the GoTrue v2.197 hook docs and the current auth flows in `src/lib/actions/auth.ts` (password reset, sign-up). The links must land exactly where they do today.
-- **Templates.**
-  - New `notification_templates` rows `auth_signup`, `auth_recovery`, `auth_invite`, `auth_magiclink`, `auth_email_change`, `auth_reauthentication`, seeded in 020 with plain wording and placeholders `{{confirmationUrl}}`, `{{token}}`, `{{email}}`, `{{siteUrl}}`.
-  - They are editable in Admin › Templates like the others, and are never batched or subject to user preferences.
-- **Sending.** These go through `sendEmail` without the ticket prefix or Reply-To.
-- **When it can't send.** If SMTP isn't configured or verified, the endpoint answers with an error status. GoTrue then shows the user that the email couldn't be sent, rather than pretending it went (anti-goal).
-- **Turning it on.** The hook is switched on per environment by configuration, not by the admin UI:
-  - **self-hosted:** `GOTRUE_HOOK_SEND_EMAIL_ENABLED=true`, `_URI=http://app:3001/api/auth/send-email` (internal address) and `_SECRETS=${SEND_EMAIL_HOOK_SECRET}` in `deploy/supabase/docker-compose.yml`;
-  - **local CLI:** `supabase/config.toml` `[auth.hook.send_email]`;
-  - **Supabase Cloud:** documented dashboard steps.
-- **Secret and `.env`.**
-  - `docker/init-env.mjs` generates `SEND_EMAIL_HOOK_SECRET` for new installs. Existing installs get it through the upgrade path (`.env.example`, MIGRATION.md, Ansible template).
-  - `SMTP_*` drops out of `.env.example`. If GoTrue v2.197 still needs any `GOTRUE_SMTP_*` value to start with the hook on, set a harmless placeholder and say why in a comment.
-- **Admin page status.** Admin › Email shows whether auth mail is connected. The app records the time of the last successful hook call; before any call, "not yet used". Missing secret or env is reported as "not connected" with a link to the docs.
-- **Production.** Production keeps sending no mail until the owner configures SMTP. With SMTP unconfigured, auth mail fails loudly, which is no worse than today's empty `SMTP_*`.
-
 ### The scheduler
 
 - **Polling job.** Add `{ path: '/api/cron/inbound-email', everySeconds: 10 }` to `JOBS`. The app decides whether a check is due, so changing the interval needs no scheduler restart.
@@ -351,7 +307,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 
 ### Admin page and actions
 
-- **`/admin/email`:** both sections as sketched, plus the auth-mail status line. It follows the existing form conventions of `EmailConfigForm` and `InboundEmailForm`.
+- **`/admin/email`:** both sections as sketched. It follows the existing form conventions of `EmailConfigForm` and `InboundEmailForm`.
 - **Server actions (admin-only):**
   - `saveIncomingMailSettings`, which takes the start choice when the fingerprint changes;
   - `testImapConnection(formValues)`, where a blank password means the stored one;
@@ -368,7 +324,6 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
   - `to-payload.ts`: pure;
   - `mailbox-state.ts`;
   - `settings.ts`.
-- **`src/lib/email/auth-hook.ts`** and `src/app/api/auth/send-email/route.ts`.
 - **`src/app/api/cron/inbound-email/route.ts`** and `…/watch-config/route.ts`.
 - **`src/lib/deploy/inbound-watcher.mjs`**, plus the `docker/scheduler.mjs` wiring.
 - **`scripts/answerdesk/`:** the `email-refs` step.
@@ -394,30 +349,27 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
     - verified agent mail gets agent rights;
     - `undefined` keeps today's behaviour;
     - header threading by our Message-ID and by `ticket_email_references`.
-  - **Auth hook:** bad or missing signature returns 401; each action type renders the right link; an SMTP failure returns an error status.
   - **Watcher with a fake client:** reconnect, debounce, backoff, stop on mode change.
   - **Routes:** auth and triggers.
   - **Scheduler** `JOBS`.
 - **DB tests:**
-  - Migration 020: the mode backfill, the SMTP password moved to Vault, the auth templates seeded, re-runnable.
+  - Migration 020: the mode backfill, the SMTP password moved to Vault, re-runnable.
   - The lease is exclusive.
   - RLS on the new tables.
 - **Importer step:** tested on a synthetic fixture, never on real rows.
 - **Integration** (builder's call, recommended):
   - GreenMail or similar in Docker for IDLE, MOVE, folder creation and the delimiter.
-  - A GoTrue hook round trip on the local Supabase CLI: request a password reset, check that the app sent it via Mailpit (54324) and that the link works.
 - **E2E:** an Admin › Email smoke test for the mode switch, the start choice on first switch-on, and the password placeholder.
 
 ## Rollout
 
 1. **Deploy** with migration 020. Production behaviour is unchanged: the inbound mode is `webhook` if inbound was on, `off` otherwise, and SMTP stays unconfigured.
-2. **Turn on the hook config** (the env and compose changes above). Until SMTP is set, auth mail fails loudly instead of going nowhere. Production is SSO-only with autoconfirm, so this affects only the bootstrap account's password recovery.
-3. **AnswerDesk takeover**, when the owner decides. Document it in MIGRATION.md:
+2. **AnswerDesk takeover**, when the owner decides. Document it in MIGRATION.md:
    1. Run the `email-refs` import step.
    2. Configure and verify SMTP in Admin › Email. This lifts the "keep production SMTP unconfigured" rule, so it's the owner's call.
    3. Stop AnswerDesk from reading the mailbox, then note the date of the last mail AnswerDesk handled.
    4. Switch incoming to IMAP with "Unprocessed mail received since" that date, and run Test connection, then Check now.
-4. **Release notes:** the Inbound Email page moved; IMAP mode; auth mail goes through Admin › Email; new `.env` value `SEND_EMAIL_HOOK_SECRET`; `SMTP_*` no longer used.
+3. **Release notes:** the Inbound Email page moved; IMAP mode; the SMTP password now kept in Vault.
 
 ## Builder decisions (calls made in this design, not by the owner)
 
@@ -436,9 +388,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
 - **The webhook route** accepts mail only in `webhook` mode. In `imap` mode it answers 503, so mail can't arrive through two channels.
 - **CSAT survey mail** carries no ticket Message-ID; replies to it aren't meant to thread.
 - Moving the SMTP password to Vault, in the same change.
-- The Send Email Hook as the way auth mail uses the admin's SMTP, with auth templates editable in Admin › Templates.
-- The hook switched on by deploy config, not from the admin page. GoTrue can't be reconfigured from the app.
 
 ## Open questions for the owner
 
-None left from the review. Answered by the owner: the mailbox is AnswerDesk's; the staff sender check as proposed; switching off and on reads all unprocessed mail; auth mail credentials come from the admin UI.
+None left from the review. Answered by the owner: the mailbox is AnswerDesk's; the staff sender check as proposed; switching off and on reads all unprocessed mail; auth mail deferred (stays in `.env` for now).

@@ -1,0 +1,55 @@
+# Helpdesk + scheduler + GreenMail + Roundcube for testing email locally against the dev
+# Supabase from `supabase start` (54321). See tests/mail-preview/README.md.
+#   docker compose -f tests/mail-preview/stack/compose.yaml --env-file tests/mail-preview/.env.local up -d
+name: helpdesk-mail-preview
+services:
+  app:
+    image: ${HELPDESK_IMAGE:-helpdesk:mail-preview}
+    init: true
+    environment:
+      APP_URL: http://localhost:${PREVIEW_PORT:-22452}
+      SUPABASE_INTERNAL_URL: http://host.docker.internal:54321
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:?set SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?set SUPABASE_SERVICE_ROLE_KEY}
+      CRON_SECRET: ${CRON_SECRET:?set CRON_SECRET}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+  scheduler:
+    image: ${HELPDESK_IMAGE:-helpdesk:mail-preview}
+    command: scheduler
+    init: true
+    healthcheck:
+      test: [CMD, pgrep, -f, docker/scheduler.mjs]
+      interval: 30s
+      start_period: 10s
+    environment:
+      APP_INTERNAL_URL: http://app:3001
+      CRON_SECRET: ${CRON_SECRET:?set CRON_SECRET}
+    depends_on: [app]
+  proxy:
+    image: caddy:2.11.7-alpine
+    ports: ["127.0.0.1:${PREVIEW_PORT:-22452}:80"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [app]
+  # Test mail server: any login works, mail to any address is kept here (in memory) and never
+  # relayed. Inside the stack it is greenmail:3025 (SMTP) / greenmail:3143 (IMAP).
+  greenmail:
+    image: greenmail/standalone:2.1.8
+    ports:
+      - "127.0.0.1:${GREENMAIL_SMTP_PORT:-23025}:3025"
+      - "127.0.0.1:${GREENMAIL_IMAP_PORT:-23143}:3143"
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap
+        -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled
+  webmail:
+    image: roundcube/roundcubemail:1.6.x-apache
+    ports: ["127.0.0.1:${WEBMAIL_PORT:-22480}:80"]
+    environment:
+      ROUNDCUBEMAIL_DEFAULT_HOST: greenmail
+      ROUNDCUBEMAIL_DEFAULT_PORT: "3143"
+      ROUNDCUBEMAIL_SMTP_SERVER: greenmail
+      ROUNDCUBEMAIL_SMTP_PORT: "3025"
+      ROUNDCUBEMAIL_DB_TYPE: sqlite
+    volumes: ["./roundcube-greenmail.php:/var/roundcube/config/greenmail.php:ro"]
+    depends_on: [greenmail]

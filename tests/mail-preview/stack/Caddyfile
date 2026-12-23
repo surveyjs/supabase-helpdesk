@@ -1,0 +1,11 @@
+:80 {
+	@supabase path /auth/v1/* /rest/v1/* /storage/v1/* /realtime/v1/* /functions/v1/* /graphql/v1 /graphql/v1/*
+	handle @supabase {
+		reverse_proxy host.docker.internal:54321 {
+			header_up Host 127.0.0.1:54321
+		}
+	}
+	handle {
+		reverse_proxy app:3001
+	}
+}

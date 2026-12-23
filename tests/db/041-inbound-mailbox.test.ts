@@ -53,6 +53,7 @@ describe('inbound mailbox (020)', () => {
     expect(await setting('imap_skipped_folder')).toBe('HelpDesk/Skipped');
     expect(await setting('imap_fetch_mode')).toBe('poll');
     expect(await setting('imap_poll_seconds')).toBe('60');
+    expect(await setting('imap_authserv_id')).toBe(''); // R11: empty = trust the topmost header
   });
 
   it('email_config.smtp_password column is empty', async () => {

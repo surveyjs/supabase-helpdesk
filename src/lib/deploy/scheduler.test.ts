@@ -3,14 +3,19 @@ import { JOBS, dueJobs, runJob } from './scheduler.mjs';
 
 describe('dueJobs', () => {
   it('runs every job on the first tick', () => {
-    expect(dueJobs(0, new Map()).map((j) => j.path)).toEqual(['/api/cron/notifications', '/api/cron/sla']);
+    expect(dueJobs(0, new Map()).map((j) => j.path)).toEqual([
+      '/api/cron/notifications', '/api/cron/sla', '/api/cron/inbound-email',
+    ]);
   });
 
-  it('runs notifications every 60 s and SLA checks every 300 s', () => {
-    const last = new Map([['/api/cron/notifications', 0], ['/api/cron/sla', 0]]);
-    expect(dueJobs(59_000, last)).toEqual([]);
-    expect(dueJobs(60_000, last).map((j) => j.path)).toEqual(['/api/cron/notifications']);
-    expect(dueJobs(300_000, last).map((j) => j.path)).toEqual(['/api/cron/notifications', '/api/cron/sla']);
+  it('runs notifications every 60 s, SLA checks every 300 s and the inbound mailbox every 10 s', () => {
+    const last = new Map([['/api/cron/notifications', 0], ['/api/cron/sla', 0], ['/api/cron/inbound-email', 0]]);
+    expect(dueJobs(9_000, last)).toEqual([]);
+    expect(dueJobs(10_000, last).map((j) => j.path)).toEqual(['/api/cron/inbound-email']);
+    expect(dueJobs(60_000, last).map((j) => j.path)).toEqual(['/api/cron/notifications', '/api/cron/inbound-email']);
+    expect(dueJobs(300_000, last).map((j) => j.path)).toEqual([
+      '/api/cron/notifications', '/api/cron/sla', '/api/cron/inbound-email',
+    ]);
   });
 });
 

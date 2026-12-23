@@ -5,6 +5,8 @@
 export const JOBS = [
   { path: '/api/cron/notifications', everySeconds: 60 },
   { path: '/api/cron/sla', everySeconds: 300 },
+  // The check decides itself whether it is due (poll interval, safety poll); this is just the tick.
+  { path: '/api/cron/inbound-email', everySeconds: 10 },
 ];
 
 /**

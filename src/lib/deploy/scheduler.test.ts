@@ -28,6 +28,21 @@ describe('runJob', () => {
     }));
   });
 
+  it('returns null (nothing to log) for a 200 whose body says the job was skipped (H8)', async () => {
+    const ok = (body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
+    const inbound = JOBS.find((j) => j.path === '/api/cron/inbound-email')!;
+    for (const reason of ['not_due', 'off', 'busy']) {
+      expect(await runJob(inbound, { baseUrl: 'http://app:3001', secret: 's3', fetchImpl: ok({ status: 'skipped', reason }) })).toBeNull();
+    }
+    expect(await runJob(inbound, { baseUrl: 'http://app:3001', secret: 's3', fetchImpl: ok({ status: 'ok', processed: 2 }) }))
+      .toBe('/api/cron/inbound-email -> HTTP 200 {"status":"ok","processed":2}');
+    expect(await runJob(inbound, { baseUrl: 'http://app:3001', secret: 's3', fetchImpl: ok({ status: 'error', error: 'boom' }) }))
+      .toBe('/api/cron/inbound-email -> HTTP 200 {"status":"error","error":"boom"}');
+    const fail = vi.fn(async () => new Response(JSON.stringify({ status: 'skipped' }), { status: 500 }));
+    expect(await runJob(inbound, { baseUrl: 'http://app:3001', secret: 's3', fetchImpl: fail }))
+      .toBe('/api/cron/inbound-email -> HTTP 500 {"status":"skipped"}');
+  });
+
   it('never throws: a network error becomes a log line', async () => {
     const fetchImpl = vi.fn(async () => { throw new Error('connect ECONNREFUSED'); });
     expect(await runJob(JOBS[1], { baseUrl: 'http://app:3001', secret: 's3', fetchImpl }))

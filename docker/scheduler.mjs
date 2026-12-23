@@ -15,9 +15,11 @@ startInboundWatcher({ baseUrl, secret, connect: imapConnect });
 const lastRun = new Map();
 for (;;) {
   const now = Date.now();
+  // Jobs run one after another (each awaited, up to its 55 s timeout), never in parallel.
   for (const job of dueJobs(now, lastRun)) {
     lastRun.set(job.path, now);
-    console.log(`[scheduler] ${await runJob(job, { baseUrl, secret })}`);
+    const line = await runJob(job, { baseUrl, secret });
+    if (line) console.log(`[scheduler] ${line}`); // skipped ticks (not due, off, busy) stay quiet
   }
   await sleep(10_000);
 }

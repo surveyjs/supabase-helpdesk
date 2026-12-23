@@ -168,7 +168,7 @@ The first time a mailbox is switched on, before anything is read:
   - An outage, when the mailbox is unreachable, simply catches up as well.
   - Only a *different* mailbox (another host, user or folder) asks for a start point again.
 - **Replies to AnswerDesk emails** are matched to the imported ticket by their `In-Reply-To` / `References` headers (see *Threading*).
-- **Mail from an agent's or admin's address** is always handled with customer rights, in IMAP and webhook mode alike (owner decision 2026-12-23). Agents reply in the helpdesk.
+- **Mail from an agent's or admin's address** is always handled with customer rights, in IMAP and webhook mode alike (owner decision 2026-12-23). Mail from a staff address can only reply to tickets that person opened; anything else becomes a new ticket. Agents answer customers in the helpdesk.
   - Mail from customers is processed as today.
 - **Processed mail** (new ticket, reply, or an auto-reply sent to an unknown, blocked, or rate-limited sender) is moved to the Processed folder.
 - **Skipped mail** is moved to the Skipped folder, and no auto-reply is sent. This covers:
@@ -265,9 +265,9 @@ The owner decided on 2026-12-23 that incoming mail never gives staff rights. Thi
 
 Change `processInboundEmail`, for IMAP and webhook mode alike (the webhook used to give staff rights with no check):
 
-- Mail from an agent's or admin's address is handled with **customer rights**: the same reply checks (creator, follower, teammate, or a public ticket), the duplicate rule, auto-reopen, customer notifications, the rate limit and spam screening. It never stops the first-response timer.
-- Where staff may not reply (a private ticket they are not part of), the mail opens a new ticket so it is not lost. A customer's mail there is discarded, as today.
-- Agents reply in the helpdesk.
+- Mail from an agent's or admin's address is handled with **customer rights**: the duplicate rule, auto-reopen, customer notifications, the rate limit and spam screening. It never stops the first-response timer.
+- Mail from a staff address can only reply to tickets that person opened; anything else becomes a new ticket. Agents answer customers in the helpdesk. This covers public tickets, followed tickets and teammates' tickets too: a post there would show the agent's name and badge to customers, so a forged From could speak for an agent. The new ticket keeps the mail from being lost.
+- Customers keep the current reply rules: creator, follower, teammate, or a public ticket. A customer's mail where it may not reply is discarded, as today.
 
 ### Threading
 
@@ -343,7 +343,7 @@ A header match is ignored when the ticket no longer exists. The normal reply rul
     - the batch limit;
     - not due, and off.
   - **`processInboundEmail`:**
-    - agent and admin mail gets customer rights, in webhook and IMAP mode;
+    - agent and admin mail gets customer rights and replies only on tickets that person opened (public, followed and private tickets otherwise open a new ticket), in webhook and IMAP mode;
     - header threading by our Message-ID and by `ticket_email_references`.
   - **Watcher with a fake client:** reconnect, debounce, backoff, stop on mode change.
   - **Routes:** auth and triggers.

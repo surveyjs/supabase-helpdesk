@@ -396,8 +396,9 @@ async function handleInboundEmail(
   }
 
   // Incoming mail never gives agent rights (owner decision 2026-12-23): a sender address can
-  // be forged, so mail from an agent's or admin's address is handled like a customer's.
-  // Agents answer in the helpdesk.
+  // be forged, so mail from an agent's or admin's address is handled like a customer's, and it
+  // may reply only on a ticket that person opened (a post there would show the agent's name to
+  // customers). Agents answer customers in the helpdesk.
   const isStaff = senderProfile.role === 'agent' || senderProfile.role === 'admin';
 
   // -----------------------------------------------------------
@@ -425,12 +426,13 @@ async function handleInboundEmail(
       supabase,
       ticketId,
       senderProfile,
+      isStaff,
       strippedBody,
       payload.attachments ?? [],
     );
     if (reply !== 'no_access') return reply;
-    // Where staff may not reply (a private ticket they are not part of) their mail opens a
-    // new ticket, so it is not lost; a customer's mail is discarded.
+    // Where staff may not reply (any ticket they did not open) their mail opens a new
+    // ticket, so it is not lost; a customer's mail is discarded.
     if (!isStaff) return { success: true };
     return await processAsNewTicket(
       supabase,
@@ -545,6 +547,7 @@ async function processAsReply(
   supabase: ReturnType<typeof createServiceRoleClient>,
   ticketId: number,
   sender: { id: string; role: string; is_blocked: boolean; display_name: string | null; email: string | null },
+  creatorOnly: boolean,
   body: string,
   attachments: InboundAttachment[],
 ): Promise<{ success: boolean; error?: string } | 'no_access'> {
@@ -559,9 +562,11 @@ async function processAsReply(
     return { success: true }; // Discard silently
   }
 
-  // Check if sender has permission (creator, follower, teammate, or a public ticket)
+  // Check if sender has permission: the creator; for customers also a follower, a teammate,
+  // or anyone on a public ticket. Staff mail (creatorOnly) may reply only as the creator.
   const isCreator = ticket.creator_id === sender.id;
 
+  if (!isCreator && creatorOnly) return 'no_access';
   if (!isCreator) {
     // Check if user is a follower
     const { count: followerCount } = await supabase

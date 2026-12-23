@@ -184,7 +184,8 @@ if an `adimport` schema already exists.
    was already imported (its own Message-ID is in `ticket_email_references`) is accepted without a
    new ticket or post, so reading from the export date does not duplicate tickets.
 5. Run Test connection, then Check now. Mail is always handled with customer rights, including
-   mail from staff addresses; agents reply in the helpdesk.
+   mail from staff addresses. Mail from a staff address can only reply to tickets that person
+   opened; anything else becomes a new ticket. Agents answer customers in the helpdesk.
 
 ## Other tools
 

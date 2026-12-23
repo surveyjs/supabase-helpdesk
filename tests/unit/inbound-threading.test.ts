@@ -25,6 +25,7 @@ import { processInboundEmail, type InboundEmailPayload } from '@/lib/actions/inb
 import { normalizeMessageId } from '@/lib/utils/email-parser';
 
 const AGENT = { id: 'a1', role: 'agent', is_blocked: false, display_name: 'Ann', email: 'ann@x.test' };
+const CUSTOMER = { ...AGENT, id: 'u1', role: 'user' };
 const OTHER_TICKET = (id: number, over = {}) => ({
   id, slug: 's', status: 'open', creator_id: 'someone-else', duplicate_of_id: null,
   assigned_agent_id: null, title: 'T', is_private: false, ...over,
@@ -43,6 +44,8 @@ type Opts = {
   mode?: 'webhook' | 'imap'; profile?: object; tickets?: Record<number, object>; refs?: Ref[];
   /** Tickets the sender created in the last 24 hours (the rate limit is 10). */
   recentTickets?: number;
+  /** The sender follows the ticket. */
+  followed?: boolean;
   errors?: { refs?: boolean; emailConfig?: boolean; tickets?: boolean };
 };
 const DB_ERROR = { message: 'db down', code: 'XX000' };
@@ -52,7 +55,8 @@ function useDb(opts: Opts = {}) {
   const refs = opts.refs ?? [];
   const fake = fakeSupabase((q: FakeQuery): FakeResult => {
     if (q.table === 'app_settings' && hasEq(q, 'key', 'inbound_email_mode')) return { data: { value: opts.mode ?? 'webhook' } };
-    if (q.table === 'profiles') return { data: opts.profile ?? AGENT };
+    if (q.table === 'profiles') return { data: opts.profile ?? CUSTOMER };
+    if (q.table === 'ticket_followers' && opArgs(q, 'select')) return { data: null, count: opts.followed ? 1 : 0 };
     if (q.table === 'email_config') {
       return opts.errors?.emailConfig ? { data: null, error: DB_ERROR } : { data: { sender_email: 'Help@Help.Example' } };
     }
@@ -86,29 +90,48 @@ const postedOn = (qs: FakeQuery[]) => (opArgs(postInserts(qs)[0], 'insert')![0] 
 beforeEach(() => vi.clearAllMocks());
 
 // Owner decision 2026-12-23: incoming mail never gives agent rights, in webhook and IMAP mode alike.
-describe.each(['webhook', 'imap'] as const)('email from staff has customer rights (%s mode)', (mode) => {
+// Owner decision 2026-12-23: incoming mail never gives agent rights, in webhook and IMAP mode alike.
+// Mail from a staff address may reply only on a ticket that person opened; anything else becomes
+// a new ticket, so a forged From can't put text under an agent's name on a customer's ticket.
+describe.each(['webhook', 'imap'] as const)('email from staff (%s mode)', (mode) => {
   const subj = { subject: 'Re: [Ticket #5] x' };
+  const useStaffDb = (o: Opts = {}) => useDb({ mode, profile: AGENT, ...o });
   const insertedPosts = (qs: FakeQuery[]) =>
     postInserts(qs).map((q) => opArgs(q, 'insert')![0] as { ticket_id: number; is_original?: boolean });
-
-  it("an agent's reply to a customer's private ticket opens a new ticket instead", async () => {
-    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
-    expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
+  const opensNewTicketInstead = (qs: FakeQuery[]) => {
     expect(ticketInserts(qs)).toHaveLength(1);
     expect(insertedPosts(qs).some((p) => p.ticket_id === 5)).toBe(false);
     expect(insertedPosts(qs).every((p) => p.is_original)).toBe(true);
+  };
+
+  it("an agent's reply to a customer's private ticket opens a new ticket instead", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
+    expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
+    opensNewTicketInstead(qs);
     expect(screenNewTicket).toHaveBeenCalledTimes(1);
   });
 
-  it("an admin's reply to a customer's private ticket opens a new ticket too", async () => {
-    const qs = useDb({ mode, profile: { ...AGENT, role: 'admin' }, tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
-    await processInboundEmail(payload(subj));
-    expect(ticketInserts(qs)).toHaveLength(1);
-    expect(insertedPosts(qs).some((p) => p.ticket_id === 5)).toBe(false);
+  it("an agent's reply to a customer's public ticket opens a new ticket instead", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { is_private: false }) } });
+    expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
+    opensNewTicketInstead(qs);
+    expect(notifyAgent).not.toHaveBeenCalled();
   });
 
-  it("an agent's reply to a public ticket posts as a customer: no SLA stop, the ticket reopens", async () => {
-    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { status: 'pending', assigned_agent_id: 'a2' }) } });
+  it("an agent's reply to a ticket the agent follows opens a new ticket instead", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { is_private: true }) }, followed: true });
+    await processInboundEmail(payload(subj));
+    opensNewTicketInstead(qs);
+  });
+
+  it("an admin's reply to a customer's ticket opens a new ticket too", async () => {
+    const qs = useStaffDb({ profile: { ...AGENT, role: 'admin' }, tickets: { 5: OTHER_TICKET(5) } });
+    await processInboundEmail(payload(subj));
+    opensNewTicketInstead(qs);
+  });
+
+  it("an agent's reply on a ticket the agent created posts there as a customer: no SLA stop, the ticket reopens", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { creator_id: AGENT.id, status: 'pending', assigned_agent_id: 'a2' }) } });
     expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
     expect(postedOn(qs)).toBe(5);
     expect(ticketInserts(qs)).toHaveLength(0);
@@ -121,21 +144,22 @@ describe.each(['webhook', 'imap'] as const)('email from staff has customer right
     expect(vi.mocked(notifyTicketRecipients).mock.calls.every((c) => c.length === 4)).toBe(true);
   });
 
-  it("an agent's reply on a ticket that agent created posts there", async () => {
-    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { creator_id: AGENT.id, is_private: true }) } });
+  it("an agent's reply on a private ticket the agent created posts there", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { creator_id: AGENT.id, is_private: true }) } });
     expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
     expect(postedOn(qs)).toBe(5);
     expect(ticketInserts(qs)).toHaveLength(0);
   });
 
-  it("an agent's reply to a ticket marked duplicate gets the customer's auto-reply instead of a post", async () => {
-    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { duplicate_of_id: 3 }) } });
+  it("an agent's reply to their own ticket marked duplicate gets the customer's auto-reply instead of a post", async () => {
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5, { creator_id: AGENT.id, duplicate_of_id: 3 }) } });
     await processInboundEmail(payload(subj));
     expect(postInserts(qs)).toHaveLength(0);
+    expect(ticketInserts(qs)).toHaveLength(0);
   });
 
   it("an agent's new ticket is spam-screened and gets an SLA timer", async () => {
-    const qs = useDb({ mode });
+    const qs = useStaffDb();
     await processInboundEmail(payload({ subject: 'Printer' }));
     expect(ticketInserts(qs)).toHaveLength(1);
     expect(screenNewTicket).toHaveBeenCalledWith(900, AGENT.id, expect.objectContaining({ email: AGENT.email }));
@@ -143,19 +167,36 @@ describe.each(['webhook', 'imap'] as const)('email from staff has customer right
   });
 
   it("an agent's new ticket is rate limited", async () => {
-    const qs = useDb({ mode, recentTickets: 10 });
+    const qs = useStaffDb({ recentTickets: 10 });
     expect(await processInboundEmail(payload({ subject: 'Printer' }))).toEqual({ success: true });
     expect(ticketInserts(qs)).toHaveLength(0);
   });
 
   it('a senderVerified flag from an older caller changes nothing', async () => {
-    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
+    const qs = useStaffDb({ tickets: { 5: OTHER_TICKET(5) } });
     await processInboundEmail({ ...payload(subj), senderVerified: true } as InboundEmailPayload);
-    expect(insertedPosts(qs).some((p) => p.ticket_id === 5)).toBe(false);
+    opensNewTicketInstead(qs);
+  });
+});
+
+describe.each(['webhook', 'imap'] as const)('email from customers keeps the current rules (%s mode)', (mode) => {
+  const subj = { subject: 'Re: [Ticket #5] x' };
+
+  it("a reply to someone else's public ticket posts there", async () => {
+    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { is_private: false }) } });
+    await processInboundEmail(payload(subj));
+    expect(postedOn(qs)).toBe(5);
+    expect(ticketInserts(qs)).toHaveLength(0);
   });
 
-  it("a customer's reply to someone else's private ticket is still discarded", async () => {
-    const qs = useDb({ mode, profile: { ...AGENT, role: 'user' }, tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
+  it('a reply to a followed private ticket posts there', async () => {
+    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { is_private: true }) }, followed: true });
+    await processInboundEmail(payload(subj));
+    expect(postedOn(qs)).toBe(5);
+  });
+
+  it("a reply to someone else's private ticket is discarded", async () => {
+    const qs = useDb({ mode, tickets: { 5: OTHER_TICKET(5, { is_private: true }) } });
     expect(await processInboundEmail(payload(subj))).toEqual({ success: true });
     expect(postInserts(qs)).toHaveLength(0);
     expect(ticketInserts(qs)).toHaveLength(0);

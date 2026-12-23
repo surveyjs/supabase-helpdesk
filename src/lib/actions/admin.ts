@@ -1265,7 +1265,9 @@ export async function updateEmailConfig(formData: FormData): Promise<{ message?:
     try {
       const { setSecret } = await import('@/lib/email/settings');
       await setSecret('smtp_password', smtpPassword);
-    } catch {
+    } catch (err) {
+      // setSecret's message names the secret, never its value.
+      console.error('[admin] Could not store the SMTP password in Vault:', err instanceof Error ? err.message : 'unknown error');
       return { message: 'Failed to save email config.' };
     }
   }

@@ -73,6 +73,21 @@ describe('senderAuth', () => {
     expect(senderAuth(ar('mx; spf=pass smtp.mailfrom=a@badexample.com'), 'a@example.com').verified).toBe(false);
     expect(senderAuth(ar('mx; spf=pass smtp.mailfrom=a@other.com'), 'a@example.com').verified).toBe(false);
   });
+  it('senderAuth: a pass cannot borrow the domain of another clause', () => {
+    expect(senderAuth(ar('mx.host; dkim=pass header.d=attacker.com; dkim=fail header.d=example.com'), 'admin@example.com').verified).toBe(false);
+    expect(senderAuth(ar('mx.host; spf=pass smtp.mailfrom=a@attacker.com; spf=fail smtp.mailfrom=a@example.com'), 'admin@example.com').verified).toBe(false);
+  });
+  it('senderAuth: a single clause that passes and aligns verifies, among several methods', () => {
+    expect(senderAuth(ar('mx.host; spf=fail smtp.mailfrom=a@other.com; dkim=pass header.d=example.com; arc=none'), 'a@example.com').verified).toBe(true);
+  });
+  it('senderAuth: dmarc=fail overrides other passes', () => {
+    expect(senderAuth(ar('mx; dmarc=fail; dkim=pass header.d=example.com'), 'a@example.com')).toEqual({ verified: false, dmarcFail: true });
+  });
+  it('senderAuth: values are case-insensitive', () => {
+    expect(senderAuth(ar('MX; DMARC=PASS'), 'a@example.com').verified).toBe(true);
+    expect(senderAuth(ar('MX; DKIM=Pass header.d=Example.COM'), 'a@Example.com').verified).toBe(true);
+    expect(senderAuth(ar('MX; DMARC=FAIL'), 'a@example.com').dmarcFail).toBe(true);
+  });
   it('senderAuth: only the topmost header counts', () => {
     expect(senderAuth(ar(['mx.host; dmarc=fail', 'forged; dmarc=pass']), 'a@example.com')).toEqual({ verified: false, dmarcFail: true });
   });

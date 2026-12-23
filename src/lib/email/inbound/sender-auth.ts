@@ -25,13 +25,19 @@ export function senderAuth(headers: MailHeaders, fromAddress: string): SenderAut
   const text = raw.toLowerCase();
   const domain = fromAddress.toLowerCase().split('@').pop() ?? '';
 
+  const clauses = text.split(';');
   const dmarcFail = /\bdmarc=fail\b/.test(text);
-  let verified = /\bdmarc=pass\b/.test(text);
-  if (!verified && domain && /\bdkim=pass\b/.test(text)) {
-    verified = [...tagValues(text, 'header.d'), ...tagValues(text, 'header.i')].some((v) => aligns(v, domain));
-  }
-  if (!verified && domain && /\bspf=pass\b/.test(text)) {
-    verified = tagValues(text, 'smtp.mailfrom').some((v) => aligns(v, domain));
-  }
+  // Each method result is judged within its own clause so a pass cannot borrow another clause's domain.
+  const verified =
+    !dmarcFail &&
+    clauses.some((c) => {
+      if (/\bdmarc=pass\b/.test(c)) return true;
+      if (!domain) return false;
+      if (/\bdkim=pass\b/.test(c)) {
+        return [...tagValues(c, 'header.d'), ...tagValues(c, 'header.i')].some((v) => aligns(v, domain));
+      }
+      if (/\bspf=pass\b/.test(c)) return tagValues(c, 'smtp.mailfrom').some((v) => aligns(v, domain));
+      return false;
+    });
   return { verified, dmarcFail };
 }

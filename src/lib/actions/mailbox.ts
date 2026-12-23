@@ -103,20 +103,36 @@ export async function saveIncomingMailSettings(formData: FormData): Promise<Acti
     imap_poll_seconds: String(imap.pollSeconds),
   };
 
-  if (passwordChanged) await setSecret('imap_password', (newPassword as string).trim());
-
+  // Order matters: settings first, then the start point, then the password, so a failure
+  // leaves the mailbox visibly unconfigured or stale instead of half-switched.
   const failedKeys: string[] = [];
   for (const [key, value] of Object.entries(settings)) {
-    const { error } = await supabase.from('app_settings').update({ value }).eq('key', key);
-    if (error) failedKeys.push(key);
+    try {
+      const { data, error } = await supabase.from('app_settings').update({ value }).eq('key', key).select('key');
+      if (error || !data || data.length !== 1) failedKeys.push(key);
+    } catch {
+      failedKeys.push(key);
+    }
   }
-  if (failedKeys.length > 0) return { error: `Failed to save settings (${failedKeys.join(', ')}).` };
+  if (failedKeys.length > 0) return { error: `Failed to save settings (${failedKeys.join(', ')}). The start point and password were not changed.` };
 
   const details: Record<string, unknown> = { ...settings, password_changed: passwordChanged };
   if (newFingerprint) {
-    await store.setStart(newFingerprint, startMode, startMode === 'since' ? startSince : null);
+    try {
+      await store.setStart(newFingerprint, startMode, startMode === 'since' ? startSince : null);
+    } catch (e) {
+      return { error: `Settings were saved but the start point could not be stored: ${e instanceof Error ? e.message : 'unknown error'}. Save again to retry.` };
+    }
     details.start_mode = startMode;
     details.start_since = startMode === 'since' ? startSince : null;
+  }
+
+  if (passwordChanged) {
+    try {
+      await setSecret('imap_password', (newPassword as string).trim());
+    } catch (e) {
+      return { error: `Settings were saved but the password could not be stored: ${e instanceof Error ? e.message : 'unknown error'}. Enter it again and save.` };
+    }
   }
 
   await logAudit(supabase, profile.id, 'update_incoming_mail_settings', 'app_settings', null, details);

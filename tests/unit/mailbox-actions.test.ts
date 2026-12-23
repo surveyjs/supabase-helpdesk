@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const updates: { key: string; value: string }[] = [];
+const order: string[] = [];
+let updateOutcome: (key: string) => { data: { key: string }[]; error: { message: string } | null } = (key) => ({ data: [{ key }], error: null });
 const supabase = {
   from: vi.fn(() => ({
     update: (row: { value: string }) => ({
-      eq: (_c: string, key: string) => { updates.push({ key, value: row.value }); return Promise.resolve({ error: null }); },
+      eq: (_c: string, key: string) => ({
+        select: () => { updates.push({ key, value: row.value }); order.push('update'); return Promise.resolve(updateOutcome(key)); },
+      }),
     }),
   })),
 };
@@ -51,7 +55,11 @@ function form(over: Record<string, string> = {}) {
 
 beforeEach(() => {
   updates.length = 0;
+  order.length = 0;
+  updateOutcome = (key) => ({ data: [{ key }], error: null });
   vi.clearAllMocks();
+  store.setStart.mockImplementation(async () => { order.push('setStart'); });
+  setSecret.mockImplementation(async () => { order.push('setSecret'); });
   getSecret.mockResolvedValue(null);
   store.read.mockResolvedValue({ fingerprint: 'fp', lastCheckAt: null, lastSuccessAt: null, lastError: null, lastNewCount: null });
 });
@@ -113,6 +121,45 @@ describe('saveIncomingMailSettings', () => {
     expect(JSON.stringify(args)).not.toContain('secret');
     expect((args[5] as { password_changed: boolean }).password_changed).toBe(true);
     expect(setSecret).toHaveBeenCalledWith('imap_password', 'secret');
+  });
+});
+
+describe('saveIncomingMailSettings failure handling', () => {
+  const newMailbox = () => store.read.mockResolvedValue({ fingerprint: 'other' });
+
+  it('writes settings, then the start point, then the password', async () => {
+    newMailbox();
+    await saveIncomingMailSettings(form());
+    const first = order.indexOf('setStart');
+    expect(order.lastIndexOf('update')).toBeLessThan(first);
+    expect(first).toBeLessThan(order.indexOf('setSecret'));
+  });
+  it('a failed settings write stores neither start point nor password', async () => {
+    newMailbox();
+    updateOutcome = () => ({ data: [], error: { message: 'db down' } });
+    const r = await saveIncomingMailSettings(form());
+    expect(r.error).toMatch(/settings/i);
+    expect(store.setStart).not.toHaveBeenCalled();
+    expect(setSecret).not.toHaveBeenCalled();
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+  it('an update that matches no row is an error naming the key', async () => {
+    updateOutcome = (key) => ({ data: key === 'imap_host' ? [] : [{ key }], error: null });
+    const r = await saveIncomingMailSettings(form());
+    expect(r.error).toContain('imap_host');
+    expect(setSecret).not.toHaveBeenCalled();
+  });
+  it('setStart throwing is returned as an error and skips the password', async () => {
+    newMailbox();
+    store.setStart.mockRejectedValue(new Error('boom'));
+    const r = await saveIncomingMailSettings(form());
+    expect(r.error).toMatch(/start point/i);
+    expect(setSecret).not.toHaveBeenCalled();
+  });
+  it('setSecret throwing is returned as an error naming the password', async () => {
+    setSecret.mockRejectedValue(new Error('vault'));
+    const r = await saveIncomingMailSettings(form());
+    expect(r.error).toMatch(/password/i);
   });
 });
 

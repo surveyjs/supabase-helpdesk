@@ -22,6 +22,9 @@ export type InboundEmailPayload = {
   text: string;        // Plain text body
   html?: string;       // HTML body (fallback)
   messageId?: string;  // Message-ID header for idempotency
+  inReplyTo?: string;
+  references?: string[];
+  senderVerified?: boolean;
   attachments?: InboundAttachment[];
 };
 

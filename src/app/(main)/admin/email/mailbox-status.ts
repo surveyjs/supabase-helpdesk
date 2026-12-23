@@ -1,0 +1,25 @@
+import type { MailboxStatus } from '@/lib/actions/mailbox';
+
+export type StatusLine = { text: string; tone: 'neutral' | 'ok' | 'warning' | 'error' };
+
+/**
+ * The status line under the incoming mail form. A check failed when it stored an
+ * error and did not succeed afterwards; an error next to a success at or after the
+ * last check is a warning left by a run that went fine (e.g. a UIDVALIDITY reset).
+ */
+export function mailboxStatusLines(
+  s: Pick<MailboxStatus, 'lastCheckAt' | 'lastSuccessAt' | 'lastError' | 'lastNewCount'>,
+  formatTime: (iso: string) => string,
+): StatusLine[] {
+  if (!s.lastCheckAt) return [{ text: 'Not checked yet', tone: 'neutral' }];
+  const checked = `Last check ${formatTime(s.lastCheckAt)}`;
+  const failed = !!s.lastError && (!s.lastSuccessAt || Date.parse(s.lastSuccessAt) < Date.parse(s.lastCheckAt));
+  if (failed) {
+    const lines: StatusLine[] = [{ text: `${checked} · ${s.lastError}`, tone: 'error' }];
+    if (s.lastSuccessAt) lines.push({ text: `Last successful check ${formatTime(s.lastSuccessAt)}`, tone: 'neutral' });
+    return lines;
+  }
+  const lines: StatusLine[] = [{ text: `${checked} · ${s.lastNewCount ?? 0} new · OK`, tone: 'ok' }];
+  if (s.lastError) lines.push({ text: s.lastError, tone: 'warning' });
+  return lines;
+}

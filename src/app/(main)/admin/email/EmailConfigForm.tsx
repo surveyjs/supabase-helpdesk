@@ -58,7 +58,7 @@ export function EmailConfigForm({
   return (
     <div className="space-y-6">
       <div className="bg-white rounded-lg border border-gray-200 p-6 space-y-4" data-testid="email-smtp-survey-form">
-        <h2 className="text-lg font-medium text-gray-900">SMTP Settings</h2>
+        <h3 className="text-lg font-medium text-gray-900">Server and sender</h3>
 
         <div className="flex items-center gap-2 mb-2">
           <span className="text-sm text-gray-500">Status:</span>
@@ -80,7 +80,7 @@ export function EmailConfigForm({
       </div>
 
       <div className="bg-white rounded-lg border border-gray-200 p-6" data-testid="email-test-button">
-        <h2 className="text-lg font-medium text-gray-900 mb-2">Test Email</h2>
+        <h3 className="text-lg font-medium text-gray-900 mb-2">Test Email</h3>
         <p className="text-sm text-gray-500 mb-3">
           Send a test email to your admin email address to verify the SMTP configuration.
         </p>
@@ -102,7 +102,7 @@ export function EmailConfigForm({
       </div>
 
       <div className="bg-white rounded-lg border border-gray-200 p-6 space-y-4" data-testid="email-delay-survey-form">
-        <h2 className="text-lg font-medium text-gray-900">Notification Coalescing</h2>
+        <h3 className="text-lg font-medium text-gray-900">Notification Coalescing</h3>
         <p className="text-sm text-gray-500">
           How long to wait after an agent action before sending email notifications.
           Additional agent actions during this window are consolidated into a single email.

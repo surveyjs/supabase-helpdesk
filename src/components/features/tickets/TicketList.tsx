@@ -43,7 +43,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
   return (
     <div className="rounded-lg border border-gray-200 bg-white">
       {showCreated && (
-        <div className={"hidden gap-x-4 border-b border-gray-200 px-4 py-2 text-xs font-semibold text-gray-600 sm:grid " + desktopColumns}>
+        <div className={"hidden gap-x-4 rounded-t-lg border-b border-gray-200 bg-gray-50 px-4 py-2 text-xs font-medium uppercase text-gray-500 whitespace-nowrap sm:grid " + desktopColumns}>
           <span>Subject</span>
           <span>Status</span>
           <span>Created</span>
@@ -58,15 +58,15 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
               className="block px-4 py-3 hover:bg-gray-50 transition-colors"
             >
               <div className={showCreated
-                ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 ' + desktopColumns
+                ? 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 ' + desktopColumns
                 : 'flex items-center justify-between gap-4'
               }>
                 <div className={showCreated
-                  ? 'col-span-3 min-w-0 sm:col-span-1'
+                  ? 'col-span-2 min-w-0 sm:col-span-1'
                   : 'flex min-w-0 items-center gap-3'
                 }>
                   {!showCreated && <Badge variant="status" value={ticket.status} />}
-                  <span className="block truncate text-sm font-medium text-gray-900">
+                  <span className="block min-w-0 text-sm font-medium text-gray-900 max-sm:line-clamp-2 max-sm:break-words sm:truncate">
                     {ticket.title}
                   </span>
                   {showCreated && (
@@ -98,7 +98,7 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
                   </div>
                 )}
                 {showCreated && (
-                  <div className="text-xs text-gray-500">
+                  <div className="hidden text-xs text-gray-500 sm:block">
                     {ticket.created_at && <time dateTime={ticket.created_at}>
                       {new Date(ticket.created_at).toLocaleString(undefined, {
                         dateStyle: 'short',
@@ -110,10 +110,11 @@ export function TicketList({ tickets, showCreator, showRelativeTime, emptyMessag
                 <time
                   dateTime={ticket.updated_at}
                   className={showCreated
-                    ? 'whitespace-nowrap text-xs text-gray-500'
+                    ? 'text-xs text-gray-500 sm:whitespace-nowrap'
                     : 'shrink-0 whitespace-nowrap text-right text-xs text-gray-500'
                   }
                 >
+                  <span className="sm:hidden">Updated: </span>
                   {showRelativeTime
                     ? formatElapsedTime(ticket.updated_at)
                     : new Date(ticket.updated_at).toLocaleDateString()}

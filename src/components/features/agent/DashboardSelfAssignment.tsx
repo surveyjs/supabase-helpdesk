@@ -57,7 +57,7 @@ export function AssignToMeButton({ ticketId }: { ticketId: number }) {
       <button
         type="submit"
         disabled={!assignment || assignment.pending}
-        className="whitespace-nowrap rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 pointer-coarse:min-h-11"
+        className="whitespace-nowrap rounded border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 pointer-coarse:min-h-11 lg:px-3 lg:pointer-fine:min-h-8"
       >
         Assign to me
       </button>

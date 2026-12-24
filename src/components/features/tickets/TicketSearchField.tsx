@@ -1,9 +1,10 @@
 import styles from './TicketSearchField.module.css';
 
-export function TicketSearchField({ label, search, clearHref }: {
+export function TicketSearchField({ label, search, clearHref, placeholder = label + '…' }: {
   label: string;
   search: string;
   clearHref: string;
+  placeholder?: string;
 }) {
   const clearClassName = styles.clear + ' flex items-center rounded-r-md px-2.5 focus-visible:outline-2 focus-visible:outline-blue-600';
   const clearIcon = (
@@ -21,7 +22,7 @@ export function TicketSearchField({ label, search, clearHref }: {
         role="searchbox"
         name="q"
         defaultValue={search}
-        placeholder={label + '…'}
+        placeholder={placeholder}
         className="form-input w-full h-[36px]"
         style={{ paddingRight: '2rem' }}
         aria-label={label}

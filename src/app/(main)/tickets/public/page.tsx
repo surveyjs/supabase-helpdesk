@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/supabase/auth';
@@ -102,34 +103,42 @@ export default async function PublicTicketsPage({
     <div>
       <h1 className="mb-6 text-2xl font-semibold text-gray-900">Public Tickets</h1>
 
-      <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4">
-        <form method="get" action="/tickets/public" className="mb-3">
+      <div className="mb-4 grid items-start gap-x-2 gap-y-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <form method="get" action="/tickets/public" className="col-start-1 flex min-w-0 gap-2">
           {statusFilter !== 'all' && (
             <input type="hidden" name="status" value={statusFilter} />
           )}
           {followedFilter && <input type="hidden" name="followed" value={followedFilter} />}
           {category && <input type="hidden" name="category" value={category} />}
-          <div className="flex gap-2">
-            <TicketSearchField
-              label="Search public tickets"
-              search={search}
-              clearHref={`/tickets/public${toQuery({ ...linkParams, q: '' })}`}
-            />
-            <button
-              type="submit"
-              className="px-3 h-[36px] text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700 focus-visible:outline-2 focus-visible:outline-blue-600"
-            >
-              Search
-            </button>
-          </div>
+          <TicketSearchField
+            label="Search public tickets"
+            search={search}
+            clearHref={`/tickets/public${toQuery({ ...linkParams, q: '' })}`}
+          />
+          <button
+            type="submit"
+            className="px-3 h-[36px] shrink-0 text-sm bg-gray-100 rounded hover:bg-gray-200 text-gray-700 focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            Search
+          </button>
         </form>
 
-        <CustomerTicketFilters
-          categories={categories ?? []}
-          basePath="/tickets/public"
-          searchParams={linkParams}
-          showFollowedFilter={!!user}
-        />
+        <div className="col-span-full min-w-0 sm:row-start-2">
+          <CustomerTicketFilters
+            categories={categories ?? []}
+            basePath="/tickets/public"
+            searchParams={linkParams}
+            showFollowedFilter={!!user}
+          />
+        </div>
+        {user && (
+          <Link
+            href="/tickets/new"
+            className="inline-flex h-[36px] items-center justify-center whitespace-nowrap rounded bg-blue-600 px-3 text-sm text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 sm:col-start-2 sm:row-start-1"
+          >
+            Create Ticket
+          </Link>
+        )}
       </div>
 
       {loadFailed ? <TicketListLoadError /> : (

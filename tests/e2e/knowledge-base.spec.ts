@@ -366,18 +366,45 @@ test.describe('Article Management', () => {
     // Should show seed articles
     await expect(page.getByText('How to create a ticket')).toBeVisible();
     await expect(page.getByText('Understanding ticket statuses')).toBeVisible();
+
+    const row = page.getByRole('row').filter({ hasText: 'How to create a ticket' });
+    await expect(row.getByText('Published', { exact: true })).toHaveClass(/ring-green-300/);
+    const draft = page.getByRole('row').filter({ hasText: 'Common login issues' });
+    await expect(draft.getByText('Draft', { exact: true })).toHaveClass(/ring-yellow-300/);
+    const archive = row.getByRole('button', { name: 'Archive', exact: true });
+    await expect(archive).toBeHidden();
+    await row.getByRole('button', { name: 'Actions for How to create a ticket' }).click();
+    await expect(archive).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(archive).toBeHidden();
   });
 
   test('manage page: filter by status', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/kb/manage');
 
-    await page.getByLabel('Status').selectOption('draft');
-    await page.getByRole('button', { name: 'Filter' }).click();
+    const filters = page.getByRole('group', { name: 'Article filters' });
+    await expect(filters.getByRole('button', { name: /All Filters|Filter Presets/ })).toHaveCount(0);
+    await filters.getByRole('button', { name: 'Status', exact: true }).click();
+    await filters.getByRole('option', { name: 'Draft', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]status=draft/);
+    await filters.getByRole('button', { name: 'Category', exact: true }).click();
+    await filters.getByRole('option', { name: 'Troubleshooting', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]category=/);
 
-    await expect(page.getByText('Common login issues')).toBeVisible({ timeout: 10000 });
-    // Published articles should not be visible
+    const search = page.getByRole('searchbox', { name: 'Search articles' });
+    await search.fill('login');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]q=login/);
+    await expect(filters.getByRole('button', { name: 'Status: Draft' })).toBeVisible();
+    await expect(filters.getByRole('button', { name: 'Category: Troubleshooting' })).toBeVisible();
+    await expect(page.getByText('Common login issues')).toBeVisible();
     await expect(page.getByText('How to create a ticket')).not.toBeVisible();
+
+    await filters.getByRole('button', { name: 'Clear All', exact: true }).click();
+    await expect(page).toHaveURL('/kb/manage?q=login');
+    await expect(search).toHaveValue('login');
   });
 
   test('article editor: create new article', async ({ page }) => {
@@ -512,20 +539,15 @@ test.describe('KB visibility toggle', () => {
       await expect(page.getByRole('link', { name: 'Articles', exact: true })).toHaveAttribute('aria-current', 'page');
     }
 
-    await expect(page.getByText('Knowledge base visible to public')).toBeVisible({ timeout: 10000 });
-
-    // Toggle visibility, and switch it back on right here: left off until
-    // afterAll, it 404ed the Help Center for parallel tests for two tests.
-    const toggleBtn = page.getByRole('button', { name: /^(Enable|Disable)$/ });
-    await expect(toggleBtn).toBeVisible();
-    const before = (await toggleBtn.textContent())!.trim();
-    const [after, stored] = before === 'Disable' ? ['Enable', 'false'] : ['Disable', 'true'];
+    const visibilitySwitch = page.getByRole('switch', { name: 'Public visibility' });
+    await expect(visibilitySwitch).toBeVisible();
+    await expect(visibilitySwitch).toHaveAccessibleDescription('When enabled, published articles are visible to the public.');
+    const before = await visibilitySwitch.getAttribute('aria-checked');
+    const stored = before === 'true' ? 'false' : 'true';
     const svc = createServiceRoleClient();
     try {
-      await toggleBtn.click();
-      // Restore only after the toggle's server action has landed; otherwise
-      // the restore can run first and the late action leaves the KB hidden.
-      await expect(page.getByRole('button', { name: after, exact: true })).toBeVisible({ timeout: 15000 });
+      await visibilitySwitch.press('Space');
+      await expect(visibilitySwitch).toHaveAttribute('aria-checked', stored, { timeout: 15000 });
       await expect
         .poll(async () => {
           const { data, error } = await svc.from('app_settings').select('value').eq('key', 'kb_visible').single();
@@ -538,12 +560,21 @@ test.describe('KB visibility toggle', () => {
     }
   });
 
-  test('agent sees read-only KB visibility checkbox', async ({ page }) => {
+  test('agent sees the saved KB visibility in a disabled switch', async ({ page }) => {
+    const svc = createServiceRoleClient();
+    const { data: setting, error } = await svc.from('app_settings').select('value').eq('key', 'kb_visible').single();
+    if (error) throw error;
+
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/kb/manage');
 
-    await expect(page.getByText('Knowledge base visible to public')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('(Admin only)')).toBeVisible();
+    const visibilitySwitch = page.getByRole('switch', { name: 'Public visibility' });
+    await expect(visibilitySwitch).toBeVisible();
+    await expect(visibilitySwitch).toBeDisabled();
+    await expect(visibilitySwitch).toHaveAttribute('aria-checked', setting.value);
+    await expect(visibilitySwitch).toHaveAccessibleDescription(
+      'When enabled, published articles are visible to the public. Only admins can change visibility.',
+    );
   });
 });
 

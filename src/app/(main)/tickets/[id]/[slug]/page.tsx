@@ -48,6 +48,7 @@ import {
   applyTemplatePolicy,
   hasVisibleQuestion,
   injectTemplateChoices,
+  applyAgentSidebarLayout,
 } from '@/lib/tickets/apply-template-policy';
 import { inlineAttachmentIds } from '@/lib/tickets/inline-attachments';
 import { POST_ACTION_CLASS } from './post-action-class';
@@ -938,6 +939,8 @@ export default async function TicketDetailPage({
     detailFieldPolicy,
   );
 
+  if (isAgent) applyAgentSidebarLayout(trimmedTemplate);
+
   const showSubscriptionForm = hasVisibleQuestion(trimmedTemplate, 'is_following');
   const surveyTemplate = showSubscriptionForm
     ? applyTemplatePolicy(trimmedTemplate, { is_following: { visible: false, editable: false } })
@@ -1093,11 +1096,8 @@ export default async function TicketDetailPage({
 
       {/* Two-column layout: fluid content + 400px information panel */}
       <div className="flex flex-col lg:flex-row gap-6">
-        {/* LEFT: Main content area */}
         <div className="w-full flex-1 min-w-0" data-testid="ticket-main-content">
           {ticketHeader}
-
-          {/* Thread / Notes / Logs tabs */}
           <TicketTabs
             threadContent={
               <div className="space-y-4">
@@ -1147,7 +1147,6 @@ export default async function TicketDetailPage({
           />
         </div>
 
-        {/* RIGHT: Sidebar */}
         <TicketDetailsPanel>
           <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
             {/* Autosave status (issue #77) */}
@@ -1175,7 +1174,7 @@ export default async function TicketDetailPage({
             )}
 
             {showSubscriptionForm && (
-              <div className="mb-3 border-t border-gray-200 pt-3">
+              <div className="mb-3 border-y border-gray-200 py-3">
                 <TicketSubscriptionForm ticketId={ticket.id} isFollowing={isFollowing} />
               </div>
             )}
@@ -1260,7 +1259,7 @@ export default async function TicketDetailPage({
               )}
 
               {(showTicketActions || showDeleteRow) && (
-                <section aria-labelledby="ticket-sidebar-actions" className={GROUP_SECTION}>
+                <section aria-labelledby="ticket-sidebar-actions" className={`${GROUP_SECTION} border-t border-gray-200 pt-3`}>
                   <h3 id="ticket-sidebar-actions" className={GROUP_HEADING}>Actions</h3>
                   <div className="col-span-2 flex flex-col gap-2">
                     {showTicketActions && (
@@ -1358,13 +1357,24 @@ export default async function TicketDetailPage({
             )}
 
             {(isTicketOwner || (isAgent && followers.length > 0)) && (
-              <div className="mt-3 border-t border-gray-200 pt-3" data-testid="follow-section">
-                <div className="flex items-center gap-2">
-                  {isTicketOwner && <span className="text-xs text-gray-500">Following (owner)</span>}
-                  {isAgent && followers.length > 0 && (
-                    <span className="text-xs text-gray-400">{followers.length} follower{followers.length !== 1 ? 's' : ''}</span>
-                  )}
-                </div>
+              <div className="mt-3 space-y-2 border-t border-gray-200 pt-3" data-testid="follow-section">
+                {isTicketOwner && <p className="text-xs text-gray-500">Following (owner)</p>}
+                {isAgent && followers.length > 0 && (
+                  <section aria-labelledby="ticket-sidebar-followers" className="space-y-1">
+                    <h3 id="ticket-sidebar-followers" className={GROUP_HEADING}>Followers</h3>
+                    <ul className="space-y-1 text-sm">
+                      {followers.map((follower) => (
+                        <li key={follower.user_id} className="break-words">
+                          <DisplayName
+                            userId={follower.user_id}
+                            displayName={follower.display_name}
+                            isCurrentUserAgent={isAgent}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
               </div>
             )}
 

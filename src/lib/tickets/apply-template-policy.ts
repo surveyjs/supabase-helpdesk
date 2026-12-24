@@ -67,6 +67,47 @@ export function applyTemplatePolicy(
 }
 
 /**
+ * Lay out the standard fields in saved agent templates. Only move or pair
+ * questions that share a panel, leaving custom groups intact.
+ */
+export function applyAgentSidebarLayout(template: SurveyJsonDefinition): void {
+  function walk(node: unknown) {
+    if (!isRecord(node)) return;
+    if (Array.isArray(node.pages)) node.pages.forEach(walk);
+    if (!Array.isArray(node.elements)) return;
+
+    const elements = node.elements;
+    const status = elements.find((element) => isRecord(element) && element.name === 'status');
+    const assigneeIndex = elements.findIndex((element) => isRecord(element) && element.name === 'assigned_agent_id');
+    if (status && assigneeIndex !== -1) {
+      const [assignee] = elements.splice(assigneeIndex, 1);
+      const insertAt = elements.indexOf(status) + 1;
+      const next = elements[insertAt];
+      assignee.startWithNewLine = true;
+      if (isRecord(next) && next.startWithNewLine === false) next.startWithNewLine = true;
+      elements.splice(insertAt, 0, assignee);
+    }
+    for (const [firstName, secondName] of [['urgency', 'severity'], ['type_id', 'category_id']]) {
+      const firstIndex = elements.findIndex((element) => isRecord(element) && element.name === firstName);
+      const secondIndex = elements.findIndex((element) => isRecord(element) && element.name === secondName);
+      const pair = firstIndex >= 0 && secondIndex === firstIndex + 1;
+      if (firstIndex >= 0) elements[firstIndex].startWithNewLine = true;
+      if (secondIndex >= 0) elements[secondIndex].startWithNewLine = !pair;
+      if (pair) {
+        elements[firstIndex].minWidth = '10.5rem';
+        elements[secondIndex].minWidth = '10.5rem';
+        const next = elements[secondIndex + 1];
+        if (isRecord(next)) next.startWithNewLine = true;
+      }
+    }
+
+    elements.forEach(walk);
+  }
+
+  walk(template);
+}
+
+/**
  * Inject runtime choices for dynamic dropdowns/tagboxes after trimming.
  * Mutates and returns the template.
  */

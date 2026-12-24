@@ -170,6 +170,8 @@ test.describe('Ticket thread layout', () => {
     await expect(sidebar.getByText(`#${id}`, { exact: true })).toHaveCount(0);
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByTestId('ticket-sidebar-survey')).toBeVisible();
     const thread = await page.getByTestId('ticket-main-content').boundingBox();
     const mobileSidebar = await sidebar.boundingBox();
     expect(mobileSidebar!.y).toBeGreaterThan(thread!.y + thread!.height);

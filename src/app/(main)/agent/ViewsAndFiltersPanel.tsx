@@ -393,7 +393,7 @@ export function ViewsAndFiltersPanel(props: ViewsAndFiltersPanelProps) {
 
       {/* Standard filter survey (hidden in AI mode) */}
       <div
-        className={filterMode === 'ai' ? 'hidden' : 'ticket-filter-control'}
+        className={filterMode === 'ai' ? 'hidden' : 'ticket-filter-control agent-ticket-filter-control'}
         data-testid="filter-survey"
       >
         {expressionError && (

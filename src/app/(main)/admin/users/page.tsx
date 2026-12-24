@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/supabase/auth';
 import { blockUser, unblockUser, adminDeleteUser } from '@/lib/actions/admin';
 import { assignTier } from '@/lib/actions/tiers';
 import { RoleBadge } from '@/components/ui/RoleBadge';
+import { RowActions, RowActionSubmit } from '@/components/ui/RowActions';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
 import { DropdownFilterControl } from '@/components/features/survey/DropdownFilterControl';
 import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
@@ -184,43 +185,20 @@ export default async function UsersPage({
   const userActions = (user: UserRow, status: string, layout: 'card' | 'table') => {
     const canDelete = user.role !== 'agent' && user.role !== 'admin' && status !== 'deleted';
     const menuId = `user-actions-${layout}-${user.id}`;
-    const itemClass = 'block w-full rounded px-3 py-2 text-left text-sm hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-600';
 
     return (
-      <div key={status}>
-        <button
-          type="button"
-          popoverTarget={menuId}
-          aria-label={`Actions for ${user.display_name ?? user.email}`}
-          className="inline-flex size-9 items-center justify-center rounded text-gray-600 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-600"
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="size-5">
-            <circle cx="5" cy="12" r="1.5" />
-            <circle cx="12" cy="12" r="1.5" />
-            <circle cx="19" cy="12" r="1.5" />
-          </svg>
-        </button>
-        <div
-          id={menuId}
-          popover="auto"
-          className="inset-auto m-0 min-w-32 justify-self-end rounded-md border border-gray-200 bg-white p-1 shadow-lg [position-area:bottom_span-left] [position-try-fallbacks:flip-block,flip-inline]"
-        >
-          <form action={user.is_blocked ? unblockUser : blockUser}>
+      <RowActions key={status} id={menuId} align="start" label={`Actions for ${user.display_name ?? user.email}`}>
+        <form action={user.is_blocked ? unblockUser : blockUser}>
+          <input type="hidden" name="user_id" value={user.id} />
+          <RowActionSubmit>{user.is_blocked ? 'Unblock' : 'Block'}</RowActionSubmit>
+        </form>
+        {canDelete && (
+          <form action={adminDeleteUser}>
             <input type="hidden" name="user_id" value={user.id} />
-            <button type="submit" className={`${itemClass} text-gray-700`}>
-              {user.is_blocked ? 'Unblock' : 'Block'}
-            </button>
+            <RowActionSubmit destructive>Delete</RowActionSubmit>
           </form>
-          {canDelete && (
-            <form action={adminDeleteUser}>
-              <input type="hidden" name="user_id" value={user.id} />
-              <button type="submit" className={`${itemClass} text-red-700`}>
-                Delete
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
+        )}
+      </RowActions>
     );
   };
 
@@ -292,6 +270,7 @@ export default async function UsersPage({
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200">
             <tr>
+              <th scope="col" className="sticky left-0 z-10 w-px bg-gray-50"><span className="sr-only">Actions</span></th>
               <th className={th}>Display Name</th>
               <th className={th}>Email</th>
               <th className={th}>Role</th>
@@ -299,7 +278,6 @@ export default async function UsersPage({
               {showTier && <th className={th}>Tier</th>}
               <th className={th}>Status</th>
               <th className={th}>Created</th>
-              <th scope="col" className="w-px"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200">
@@ -312,7 +290,10 @@ export default async function UsersPage({
             ) : rows.map(({ user, team, tierObj }) => {
               const status = getUserStatus(user);
               return (
-                <tr key={user.id} className="hover:bg-gray-50" data-testid={`user-row-${user.id}`}>
+                <tr key={user.id} className="group hover:bg-gray-50" data-testid={`user-row-${user.id}`}>
+                  <td className="sticky left-0 z-10 bg-white px-2 py-3 text-center group-hover:bg-gray-50">
+                    {userActions(user, status, 'table')}
+                  </td>
                   <td className="px-4 py-3">
                     <Link
                       href={`/agent/users/${user.id}`}
@@ -335,9 +316,6 @@ export default async function UsersPage({
                   <td className="px-4 py-3">{statusPill(status)}</td>
                   <td className="px-4 py-3 text-gray-600">
                     {new Date(user.created_at).toLocaleDateString()}
-                  </td>
-                  <td className="px-2 py-3 text-center">
-                    {userActions(user, status, 'table')}
                   </td>
                 </tr>
               );

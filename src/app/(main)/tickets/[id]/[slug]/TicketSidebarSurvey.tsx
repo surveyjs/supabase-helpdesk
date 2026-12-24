@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { ComputedUpdater, Model } from 'survey-core';
+import { ComputedUpdater, Model, QuestionDropdownModel } from 'survey-core';
 import { assignToMe } from '@/lib/actions/agent';
 import { getDispatcher } from '@/lib/tickets/ticket-detail-dispatch';
 import {
@@ -59,6 +59,7 @@ export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors
     // after-render pass of the Tags question is never missed. Like `initial`,
     // the colours are read when the model is (re)built from the template.
     if (tagColors) colorTagChips(m, 'tag_ids', tagColors);
+
     if (allowSelfAssignment) {
       // The title action reads refs only in response to a click.
       // eslint-disable-next-line react-hooks/refs
@@ -75,6 +76,12 @@ export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors
 
             // Let the revalidated server value replace the empty selection.
             if (focusedRef.current === question.name) focusedRef.current = null;
+            if (question instanceof QuestionDropdownModel) {
+              // Moving focus to the title action stays inside the same question.
+              // End the dropdown search before switching the input to read-only.
+              question.dropdownListModel.focused = false;
+              question.dropdownListModel.clear();
+            }
             question.readOnly = true;
             setFieldStatus((status) => ({ ...status, [question.name]: 'saving' }));
             setGeneralError(null);

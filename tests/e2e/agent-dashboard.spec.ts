@@ -73,10 +73,9 @@ test.describe('Agent Dashboard', () => {
         await page.goto(queue);
         const cell = page.getByTestId(`agent-cell-${ticket.id}`);
         const row = page.getByRole('row').filter({ has: cell });
-        const actionCell = row.getByRole('cell').last();
-        const claim = actionCell.getByRole('button', { name: 'Assign to me', exact: true });
-        const action = actionCell.locator(':scope > div');
-        await expect(cell.getByRole('button', { name: 'Assign to me', exact: true })).toHaveCount(0);
+        const claim = cell.getByRole('button', { name: 'Assign to me', exact: true });
+        const action = cell.locator(':scope > div > div');
+        await expect(cell.getByText('Unassigned', { exact: true })).toBeVisible();
         await expect(action).toHaveCSS('opacity', '0');
         await claim.focus();
         await expect(action).toHaveCSS('opacity', '1');
@@ -206,17 +205,43 @@ test.describe('Agent Dashboard', () => {
     await expect(filters.getByRole('button', { name: title, exact: true })).toBeVisible();
   });
 
-  test('table shows Submitter and Agent Updated columns without Activated times', async ({ page }) => {
+  test('table groups Updated and Customer under Activity', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAs(page, 'agent.smith@example.com');
-    await page.goto('/agent');
+    await page.goto('/agent?sort=created');
     const table = page.getByTestId('agent-ticket-table');
     await expect(table).toBeVisible();
     const headers = table.locator('thead th');
     await expect(headers.filter({ hasText: /^Posts$/i })).toHaveCount(0);
     await expect(headers.filter({ hasText: /^Submitter$/ })).toHaveCount(1);
-    await expect(headers.filter({ hasText: /Agent\s*Updated/ })).toHaveCount(1);
-    await expect(table.getByTestId('activated-time')).toHaveCount(0);
+    await expect(headers.filter({ hasText: /^Assignee$/ })).toHaveCount(1);
+    await expect(headers.filter({ hasText: /^Created$/ })).toHaveCount(1);
+    await expect(headers.filter({ hasText: /^Activity$/ })).toHaveCount(1);
+    const activity = table.getByTestId('ticket-activity').first();
+    await expect(activity.getByTestId('updated-time')).toContainText('Updated');
+    await expect(activity.getByTestId('customer-activity-time')).toContainText('Customer');
+    await expect(headers.filter({ hasText: /^Activated$/ })).toHaveCount(0);
+
+    const timestamps = table.getByTestId('created-time');
+    await expect(timestamps.first()).toBeVisible();
+    const desktopDates = await timestamps.evaluateAll((elements) =>
+      elements.map((element) => Date.parse(element.getAttribute('datetime') ?? '')),
+    );
+    expect(desktopDates).toEqual([...desktopDates].sort((a, b) => b - a));
+
+    await page.goto('/agent?sort=activated');
+    const customerActivity = table.getByTestId('customer-activity-time');
+    await expect(customerActivity.first()).toBeVisible();
+    const activityDates = await customerActivity.evaluateAll((elements) =>
+      elements.map((element) => Date.parse(element.getAttribute('datetime') ?? '')),
+    );
+    expect(activityDates).toEqual([...activityDates].sort((a, b) => b - a));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const cards = page.getByTestId('agent-ticket-cards');
+    await expect(cards.getByTestId('updated-time').first()).toBeVisible();
+    await expect(cards.getByText(/^Last customer activity:/)).toHaveCount(0);
+    await expect(cards.locator('time')).toHaveCount(activityDates.length);
   });
 
   test('status filter works', async ({ page }) => {
@@ -869,12 +894,23 @@ test.describe('Agent Ticket Detail Controls', () => {
       await page.goto(`/tickets/${ticket.id}/${ticket.slug}`);
       const assignee = page.getByTestId('ticket-sidebar-survey').locator('[data-name="assigned_agent_id"]');
       const claim = assignee.getByRole('button', { name: 'Assign to me', exact: true });
+      const agentName = assignee.getByText('Agent Smith', { exact: true });
       await claim.click();
-      await waitForSidebarSurveyAutosave(page);
-      await expect(assignee).toContainText('Agent Smith');
+      await expect(agentName).toBeVisible();
       await expect(claim).toBeHidden();
+
+      await assignee.getByRole('button', { name: /clear/i }).click();
+      await expect.poll(async () => {
+        const { data } = await supabase.from('tickets').select('assigned_agent_id').eq('id', ticket.id).single();
+        return data?.assigned_agent_id;
+      }).toBeNull();
+      await waitForSidebarSurveyAutosave(page);
+      await claim.click();
+      await expect(agentName).toBeVisible();
+      await expect(claim).toBeHidden();
+
       await page.reload();
-      await expect(assignee).toContainText('Agent Smith');
+      await expect(agentName).toBeVisible();
       await expect(claim).toBeHidden();
     } finally {
       await supabase.from('activity_log').delete().eq('ticket_id', ticket.id);

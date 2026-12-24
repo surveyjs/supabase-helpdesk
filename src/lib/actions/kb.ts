@@ -260,7 +260,10 @@ export async function getSuggestedArticles(title: string) {
 // KB Visibility Toggle
 // ============================================================
 
-export async function toggleKbVisibility(formData: FormData): Promise<void> {
+export async function toggleKbVisibility(
+  _previousState: { error?: string },
+  formData: FormData,
+): Promise<{ error?: string }> {
   const supabase = await createServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
@@ -271,14 +274,19 @@ export async function toggleKbVisibility(formData: FormData): Promise<void> {
     .eq('id', user.id)
     .single();
 
-  if (!profile || profile.role !== 'admin') return;
+  if (profile?.role !== 'admin') return { error: 'Only admins can change knowledge base visibility.' };
 
-  const visible = formData.get('visible') === 'true';
+  const value = formData.get('visible');
+  if (value !== 'true' && value !== 'false') return { error: 'Invalid visibility setting.' };
+  const visible = value === 'true';
 
-  await supabase
+  const { error } = await supabase
     .from('app_settings')
-    .update({ value: String(visible) })
-    .eq('key', 'kb_visible');
+    .update({ value })
+    .eq('key', 'kb_visible')
+    .select('key')
+    .single();
+  if (error) return { error: 'Could not change knowledge base visibility. Try again.' };
 
   // Log to audit
   await supabase.from('admin_audit_log').insert({
@@ -292,4 +300,5 @@ export async function toggleKbVisibility(formData: FormData): Promise<void> {
   revalidatePath('/kb/manage');
   revalidatePath('/help');
   revalidatePath('/');
+  return {};
 }

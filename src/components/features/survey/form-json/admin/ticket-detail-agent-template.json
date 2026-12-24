@@ -25,9 +25,15 @@
         },
         {
           "type": "dropdown",
+          "name": "assigned_agent_id",
+          "title": "Assigned Agent",
+          "choices": []
+        },
+        {
+          "type": "dropdown",
           "name": "urgency",
           "title": "Urgency",
-          "startWithNewLine": false,
+          "minWidth": "10.5rem",
           "defaultValue": "medium",
           "allowClear": false,
           "choices": [
@@ -41,6 +47,8 @@
           "type": "dropdown",
           "name": "severity",
           "title": "Severity",
+          "startWithNewLine": false,
+          "minWidth": "10.5rem",
           "defaultValue": "medium",
           "allowClear": false,
           "choices": [
@@ -54,19 +62,15 @@
           "type": "dropdown",
           "name": "type_id",
           "title": "Type",
-          "startWithNewLine": false,
+          "minWidth": "10.5rem",
           "choices": []
         },
         {
           "type": "dropdown",
           "name": "category_id",
           "title": "Category",
-          "choices": []
-        },
-        {
-          "type": "dropdown",
-          "name": "assigned_agent_id",
-          "title": "Assigned Agent",
+          "startWithNewLine": false,
+          "minWidth": "10.5rem",
           "choices": []
         },
         {

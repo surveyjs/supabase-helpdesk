@@ -6,6 +6,9 @@ const statusColors: Record<string, string> = {
   open: 'bg-green-50 text-green-800 ring-green-300',
   pending: 'bg-yellow-50 text-yellow-800 ring-yellow-300',
   closed: 'bg-white text-gray-600 ring-gray-300',
+  published: 'bg-green-50 text-green-800 ring-green-300',
+  draft: 'bg-yellow-50 text-yellow-800 ring-yellow-300',
+  archived: 'bg-white text-gray-600 ring-gray-300',
 };
 
 const priorityColors: Record<string, string> = {

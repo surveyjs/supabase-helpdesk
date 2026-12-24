@@ -40,6 +40,23 @@
   --sjs2-layout-component-survey-box-gap-vertical: 0px;
 }
 
+/* Wrap quick filters in the mobile dashboard and article filter panels. */
+:is(.agent-ticket-filter-control, .article-filter-control) .sd-filter--mobile .sd-filter__chips-row {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+:is(.agent-ticket-filter-control, .article-filter-control) .sd-filter--mobile .sd-filter__chips-row > * {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+:is(.agent-ticket-filter-control, .article-filter-control) .sd-filter--mobile .sd-filter__chips-row .sd-action-bar {
+  flex-wrap: wrap;
+}
+
 .ticket-filter-control .sd-filter-modal.sv-popup--modal-popup:not(.sd-filter-modal--mobile) {
   padding-block: var(--sjs2-spacing-x400);
 }

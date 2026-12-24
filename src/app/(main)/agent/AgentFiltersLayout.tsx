@@ -6,7 +6,7 @@ import { createSavedViewReturnId, deleteSavedView, renameSavedView, setAgentActi
 import { ViewsFiltersCollapsible } from './ViewsFiltersCollapsible';
 import { AGENT_FILTERS_HIDDEN_COOKIE } from './agent-filters-cookie';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import styles from './AgentFiltersLayout.module.css';
+import scrollbarStyles from '@/styles/ThinScrollbar.module.css';
 
 type FilterProps = Omit<ComponentProps<typeof ViewsFiltersCollapsible>, 'className'> & {
   savedViews: Array<{ id: string; name: string }>;
@@ -458,7 +458,7 @@ export function AgentFiltersLayout({
         {!hidden && (
           <ViewsFiltersCollapsible
             {...filterPanelProps}
-            className={`xl:w-72 xl:shrink-0 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto ${styles.filtersScrollbar}`}
+            className={`xl:w-72 xl:shrink-0 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto ${scrollbarStyles.thinScrollbar}`}
           />
         )}
         <div className="min-w-0 xl:flex-1">{children}</div>

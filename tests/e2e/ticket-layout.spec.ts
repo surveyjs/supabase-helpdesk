@@ -297,7 +297,7 @@ test.describe('Ticket thread layout', () => {
     await expect(page.getByTestId('reopen-hint')).toHaveCount(0);
   });
 
-  test('agent ticket details stay open and align with the conversation tabs', async ({ page }) => {
+  test('agent ticket details stay open and align with the ticket header', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'agent.smith@example.com');
     await page.context().addCookies([{
@@ -310,12 +310,12 @@ test.describe('Ticket thread layout', () => {
     const sidebar = page.getByTestId('ticket-sidebar');
     await expect(sidebar.getByTestId('ticket-sidebar-survey')).toBeVisible();
     await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
-    const tabs = page.getByRole('tablist');
-    await expect(tabs).toBeVisible();
+    const main = page.getByTestId('ticket-main-content');
+    await expect(main.getByRole('heading', { level: 1 })).toBeVisible();
     const sidebarBox = (await sidebar.boundingBox())!;
-    const tabsBox = (await tabs.boundingBox())!;
-    expect(sidebarBox.y).toBeCloseTo(tabsBox.y, 0);
-    expect(sidebarBox.x).toBeGreaterThan(tabsBox.x);
+    const mainBox = (await main.boundingBox())!;
+    expect(sidebarBox.y).toBeCloseTo(mainBox.y, 0);
+    expect(sidebarBox.x).toBeGreaterThan(mainBox.x);
   });
 
   test('customer ticket details stay open even with a legacy collapsed preference', async ({ page }) => {

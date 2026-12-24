@@ -13,6 +13,8 @@ npm-debug.log*
 
 # Tests & tooling not needed in the runtime image
 tests
+# Imports from tests/, so `next build` cannot type-check it without them
+playwright.mail-preview.config.ts
 playwright-report
 test-results
 coverage

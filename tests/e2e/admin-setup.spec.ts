@@ -398,7 +398,11 @@ test.describe('Custom fields', () => {
     await gotoAdmin(page, '/admin/custom-fields');
     await expect(page.getByTestId('custom-fields-survey-form')).toBeVisible();
 
-    // Save without changes — saveCustomFields should rewrite display_order to row indexes.
+    // A save with nothing changed sends no request, so edit one field first.
+    // saveCustomFields should then rewrite display_order to row indexes.
+    const defaultInput = page.locator('input[aria-label*="Default"]').last();
+    await defaultInput.fill('changed');
+    await defaultInput.press('Tab');
     await clickComplete(page);
 
     const { data: after } = await svc

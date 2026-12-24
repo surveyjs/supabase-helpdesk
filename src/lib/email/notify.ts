@@ -1,8 +1,24 @@
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import { sendEmail } from '@/lib/email/send';
-import { renderTemplate } from '@/lib/email/templates';
+import { appUrl, renderTemplate } from '@/lib/email/templates';
 
 type NotificationPrefs = Record<string, { email?: boolean; in_app?: boolean }>;
+
+/**
+ * Placeholders every ticket notification can use: {{ticketTitle}},
+ * {{ticketId}} and {{ticketUrl}} (absolute, so it works in an email).
+ */
+export function ticketPlaceholders(ticket: {
+  id: number;
+  title: string;
+  slug: string;
+}): Record<string, string> {
+  return {
+    ticketTitle: ticket.title,
+    ticketId: String(ticket.id),
+    ticketUrl: appUrl(`/tickets/${ticket.id}/${ticket.slug}`),
+  };
+}
 
 /**
  * Format a short human-readable notification message for in-app display.
@@ -268,20 +284,29 @@ export async function notifyAgent(
 
   if (!agent || agent.is_blocked || !agent.email) return;
 
+  // Ticket context: callers pass only event details (agentName, rating, …).
+  // Their own values win, e.g. the SLA job's ticketTitle.
+  const { data: ticket } = await supabase
+    .from('tickets')
+    .select('id, title, slug')
+    .eq('id', ticketId)
+    .single();
+  const fullPlaceholders = ticket ? { ...ticketPlaceholders(ticket), ...placeholders } : placeholders;
+
   // Check preferences
   const prefs = await getEffectivePreferences(agentId);
   const eventPrefs = prefs[eventType];
 
   // In-app notification (always immediate)
   if (!eventPrefs || eventPrefs.in_app !== false) {
-    await createInAppNotification(agentId, eventType, ticketId, placeholders);
+    await createInAppNotification(agentId, eventType, ticketId, fullPlaceholders);
   }
 
   // Email notification
   if (eventPrefs && eventPrefs.email === false) return;
 
   // Send immediately
-  const { subject, html } = await renderTemplate(eventType, placeholders);
+  const { subject, html } = await renderTemplate(eventType, fullPlaceholders);
   await sendEmail(agent.email, subject, html, { ticketId });
 }
 
@@ -328,12 +353,7 @@ export async function notifyTicketRecipients(
   }
 
   // Add ticket context to placeholders
-  const fullPlaceholders = {
-    ticketTitle: ticket.title,
-    ticketId: String(ticket.id),
-    ticketUrl: `/tickets/${ticket.id}/${ticket.slug}`,
-    ...placeholders,
-  };
+  const fullPlaceholders = { ...ticketPlaceholders(ticket), ...placeholders };
 
   // Notify each recipient
   for (const recipientId of recipientIds) {

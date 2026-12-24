@@ -49,11 +49,8 @@ export function MobileMenu({ links, userLinks, displayName, role }: MobileMenuPr
   }, []);
 
   function handleToggle() {
-    setOpen((prev) => {
-      const next = !prev;
-      if (next) notifyPopupOpened(POPUP_ID);
-      return next;
-    });
+    if (!open) notifyPopupOpened(POPUP_ID);
+    setOpen(!open);
   }
 
   function renderLink(link: { href: string; label: string }) {

@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useState } from 'react';
 import { login, type AuthState } from '@/lib/actions/auth';
 import { createBrowserClient } from '@/lib/supabase/client';
-import { signInWithExternalProvider } from '@/lib/supabase/external-sign-in';
+import { oauthCallbackUrl, signInWithExternalProvider } from '@/lib/supabase/external-sign-in';
 import type { PublicAuthConfig } from '@/lib/actions/auth-config';
 
 const initialState: AuthState = {};
@@ -23,13 +23,12 @@ const SUPABASE_PROVIDER_MAP: Record<string, string> = {
   gitlab: 'gitlab',
 };
 
-function SocialButton({ provider, label }: { provider: string; label: string }) {
+function SocialButton({ provider, label, returnTo }: { provider: string; label: string; returnTo?: string }) {
   async function handleClick() {
     const supabase = createBrowserClient();
-    const redirectTo = `${window.location.origin}/auth/callback`;
     await supabase.auth.signInWithOAuth({
       provider: SUPABASE_PROVIDER_MAP[provider] as 'google' | 'github' | 'azure' | 'gitlab',
-      options: { redirectTo },
+      options: { redirectTo: oauthCallbackUrl(returnTo) },
     });
   }
 
@@ -48,12 +47,14 @@ function SocialButton({ provider, label }: { provider: string; label: string }) 
 function ExternalButton({
   providerName,
   onError,
+  returnTo,
 }: {
   providerName: string;
   onError: (message: string) => void;
+  returnTo?: string;
 }) {
   async function handleClick() {
-    const { error } = await signInWithExternalProvider(createBrowserClient());
+    const { error } = await signInWithExternalProvider(createBrowserClient(), returnTo);
     if (error) onError(error);
   }
 
@@ -81,7 +82,7 @@ function CallbackError({ providerName, detail }: { providerName: string; detail:
   );
 }
 
-function PasswordForm() {
+function PasswordForm({ returnTo }: { returnTo?: string }) {
   const [state, formAction, pending] = useActionState(login, initialState);
 
   return (
@@ -92,6 +93,7 @@ function PasswordForm() {
         </div>
       )}
       <form action={formAction} className="space-y-4">
+        {returnTo && <input type="hidden" name="next" value={returnTo} />}
         <div>
           <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
             Email
@@ -137,7 +139,7 @@ function PasswordForm() {
  * refuses non-admins in external mode. Collapsed behind a toggle unless the
  * provider is unregistered or the page is showing a sign-in error.
  */
-function AdminPasswordFallback({ initiallyExpanded }: { initiallyExpanded: boolean }) {
+function AdminPasswordFallback({ initiallyExpanded, returnTo }: { initiallyExpanded: boolean; returnTo?: string }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
 
   return (
@@ -152,7 +154,7 @@ function AdminPasswordFallback({ initiallyExpanded }: { initiallyExpanded: boole
         Sign in with password (administrators)
       </button>
       <div id="admin-password-form" hidden={!expanded} className="mt-4">
-        {expanded && <PasswordForm />}
+        {expanded && <PasswordForm returnTo={returnTo} />}
       </div>
     </div>
   );
@@ -162,12 +164,14 @@ export function LoginForm({
   config,
   callbackError,
   adminPasswordFallback = false,
+  returnTo,
 }: {
   config: PublicAuthConfig;
   /** Set when `/auth/callback` redirected here after a failed sign-in. */
   callbackError: { detail: string } | null;
   /** `no_redirect` is in the URL: offer admins a password form in external mode. */
   adminPasswordFallback?: boolean;
+  returnTo?: string;
 }) {
   const [externalError, setExternalError] = useState('');
 
@@ -180,10 +184,10 @@ export function LoginForm({
     if (!externalActive || !config.autoRedirect) return;
     const params = new URLSearchParams(window.location.search);
     if (params.has('no_redirect') || params.has('error')) return;
-    signInWithExternalProvider(createBrowserClient()).then(({ error }) => {
+    signInWithExternalProvider(createBrowserClient(), returnTo).then(({ error }) => {
       if (error) setExternalError(error);
     });
-  }, [externalActive, config.autoRedirect]);
+  }, [externalActive, config.autoRedirect, returnTo]);
 
   const callbackErrorBanner = callbackError && (
     <CallbackError
@@ -203,7 +207,7 @@ export function LoginForm({
           <p className="text-sm text-gray-600" data-testid="external-not-configured">
             External sign-in is not configured. Contact your administrator.
           </p>
-          {adminPasswordFallback && <AdminPasswordFallback initiallyExpanded />}
+          {adminPasswordFallback && <AdminPasswordFallback initiallyExpanded returnTo={returnTo} />}
         </>
       );
     }
@@ -224,8 +228,8 @@ export function LoginForm({
             {externalError}
           </div>
         )}
-        <ExternalButton providerName={config.externalProviderName} onError={setExternalError} />
-        {adminPasswordFallback && <AdminPasswordFallback initiallyExpanded={callbackError !== null} />}
+        <ExternalButton providerName={externalLabel} onError={setExternalError} returnTo={returnTo} />
+        {adminPasswordFallback && <AdminPasswordFallback initiallyExpanded={callbackError !== null} returnTo={returnTo} />}
       </>
     );
   }
@@ -235,7 +239,7 @@ export function LoginForm({
     <>
       <h1 className="text-2xl font-semibold text-gray-900 mb-6">Log in</h1>
       {callbackErrorBanner}
-      <PasswordForm />
+      <PasswordForm returnTo={returnTo} />
 
       {/* Social provider buttons */}
       {config.enabledSocialProviders.length > 0 && (
@@ -254,6 +258,7 @@ export function LoginForm({
                 key={provider}
                 provider={provider}
                 label={PROVIDER_LABELS[provider] ?? provider}
+                returnTo={returnTo}
               />
             ))}
           </div>

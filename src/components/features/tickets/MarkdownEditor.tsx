@@ -391,6 +391,26 @@ export function MarkdownEditor({
     };
   }, [onAttachmentUpload, openAttachDialogWithFiles]);
 
+  // Workaround for react-markdown-editor-lite 1.4.2: with `onImageUpload` set,
+  // its paste handler cancels every paste and inserts all `text/*` clipboard
+  // items joined together, so text copied from a web page arrived as plain
+  // text followed by its HTML (#146). Unless an image file is pasted (the
+  // library uploads those), stop the event before it reaches the library so
+  // the browser pastes the plain text natively. Remove this when the library
+  // inserts only text/plain.
+  useEffect(() => {
+    if (!onImageUpload) return;
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const hasImage = items.some((item) => item.kind === 'file' && item.type.startsWith('image/'));
+      if (!hasImage) e.stopPropagation();
+    };
+    wrapper.addEventListener('paste', onPaste, true);
+    return () => wrapper.removeEventListener('paste', onPaste, true);
+  }, [onImageUpload]);
+
   const handleAttachInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files ?? []);
@@ -517,7 +537,6 @@ export function MarkdownEditor({
     <div data-testid="markdown-editor" ref={wrapperRef}>
       {/* Hidden textarea for form submission (keeps Server Action forms working) */}
       <textarea
-        id={id}
         name={name}
         value={value}
         required={required}

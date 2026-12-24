@@ -2,7 +2,7 @@ import { test, expect, Page } from './fixtures';
 import { createServiceRoleClient } from '../helpers/supabase';
 import { gotoAuthed, loginViaForm } from '../helpers/auth';
 import { addSurveyTag, waitForSidebarSurveyAutosave } from '../helpers/surveyjs';
-import { openViewsFilters } from '../helpers/agent-dashboard';
+import { openAllFilters } from '../helpers/agent-dashboard';
 
 /**
  * Helper: log in via the login form (delegates to the shared, retry-hardened helper).
@@ -32,7 +32,8 @@ test.describe('Team Tickets', () => {
   });
 
   test('user not on a team does not see toggle', async ({ page }) => {
-    await loginAs(page, 'dave@example.com');
+    // Not Dave: "Admin Teams Management" adds Dave to a team while it runs, in parallel.
+    await loginAs(page, 'eve@example.com');
     await page.goto('/tickets');
     await expect(page.getByTestId('team-toggle')).toHaveCount(0);
   });
@@ -46,9 +47,9 @@ test.describe('Team Tickets', () => {
     const teamBtn = page.getByTestId('team-toggle').getByRole('link', { name: 'Team Tickets' });
     await expect(teamBtn).toHaveClass(/bg-blue-600/, { timeout: 10000 });
 
-    // Alice is on Alice's Team with Bob and Carol
-    // Should see tickets from all team members with "by" display names
-    await expect(page.getByText('by', { exact: false }).first()).toBeVisible();
+    // Alice is on Alice's Team with Bob and Carol: rows end with the creator's
+    // display name ("Account · #3 · Bob"), teammates' tickets included.
+    await expect(page.locator('main').getByText(/#\d+ · (Bob|Carol)$/).first()).toBeVisible();
   });
 });
 
@@ -185,12 +186,9 @@ test.describe('Agent Dashboard Tag Filter', () => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
 
-    // Expand the consolidated Views & Filters panel
-    await openViewsFilters(page);
-
-    // The Tags filter is rendered as a SurveyJS tagbox question.
-    const tagFilter = page.locator('.sd-question[data-name="tags"]').first();
-    await expect(tagFilter).toBeVisible();
+    // All Filters lists every field, Tags included.
+    const modal = await openAllFilters(page);
+    await expect(modal.getByRole('group', { name: 'Tags', exact: true })).toBeVisible();
 
     await page.goto(`/agent?tags=${urgentTag!.id}`);
 
@@ -331,6 +329,40 @@ test.describe('Admin Categories Management', () => {
 
     await gotoAdmin(page, '/admin/categories');
     await expect(page.getByRole('cell', { name: 'E2E Test Category' })).toHaveCount(0);
+  });
+
+  test('admin can mark a category Private (#142)', async ({ page }) => {
+    const name = `E2E Private Category ${Date.now()}`;
+    const svc = createServiceRoleClient();
+    try {
+      await loginAs(page, 'admin@example.com');
+      await gotoAdmin(page, '/admin/categories');
+      await expect(page.getByTestId('categories-survey-form')).toBeVisible();
+
+      await page.getByRole('button', { name: 'Add Category' }).click();
+      const nameInput = page.locator('input[aria-label*="Name"]').last();
+      await nameInput.fill(name);
+      const row = nameInput.locator('xpath=ancestor::tr[1]');
+      await row.locator('label:has(input[type=checkbox])').click();
+      await expect(row.locator('input[type=checkbox]')).toBeChecked();
+
+      const savePromise = page.waitForResponse(
+        (resp) => resp.request().method() === 'POST' && resp.status() < 400,
+        { timeout: 15000 },
+      );
+      await page.getByRole('button', { name: 'Save changes' }).click();
+      await savePromise;
+
+      await expect
+        .poll(async () => (await svc.from('categories').select('is_private').eq('name', name).maybeSingle()).data?.is_private, { timeout: 10000 })
+        .toBe(true);
+
+      await gotoAdmin(page, '/admin/categories');
+      const saved = page.locator('tr').filter({ has: page.getByRole('cell', { name }) }).first();
+      await expect(saved.locator('input[type=checkbox]')).toBeChecked();
+    } finally {
+      await svc.from('categories').delete().eq('name', name);
+    }
   });
 });
 
@@ -502,19 +534,23 @@ test.describe('Admin Teams Management', () => {
   });
 });
 
-test.describe('NavBar Setup Link', () => {
-  test('admin sees Setup link in top nav', async ({ page }) => {
+test.describe('Setup in the user menu', () => {
+  test('admin sees Setup in the user menu', async ({ page }) => {
     await loginAs(page, 'admin@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('link', { name: 'Setup', exact: true })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toBeVisible();
   });
 
   test('non-admin does not see Setup link', async ({ page }) => {
     await loginAs(page, 'alice@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toHaveCount(0);
   });
 
   test('agent does not see Setup link', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toHaveCount(0);
   });
 });

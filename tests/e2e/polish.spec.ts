@@ -117,14 +117,13 @@ test.describe('Polish', () => {
       }
     });
 
-    test('regular user home shows New ticket and View my tickets', async ({ page }) => {
+    test('regular user home opens My Tickets with a greeting and Create Ticket', async ({ page }) => {
       await loginAs(page, 'alice@example.com');
       await page.goto('/');
-      await page.getByRole('link', { name: 'New ticket' }).click();
+      await expect(page).toHaveURL('/tickets');
+      await expect(page.getByRole('heading', { name: 'Welcome, Alice', level: 1 })).toBeVisible();
+      await page.getByRole('link', { name: 'Create Ticket', exact: true }).click();
       await expect(page).toHaveURL(/\/tickets\/new$/);
-      await page.goto('/');
-      await page.getByRole('link', { name: 'View my tickets' }).click();
-      await expect(page).toHaveURL(/\/tickets$/);
     });
 
     test('mobile menu for regular user has Sign out but no Setup', async ({ page }) => {

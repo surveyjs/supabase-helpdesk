@@ -21,7 +21,7 @@ async function loginAs(page: Page, email: string, password: string, expectSucces
 
   if (expectSuccess) {
     try {
-      await expect(page).toHaveURL(/\/(agent)?$/, { timeout: 10000 });
+      await expect(page).toHaveURL(/\/(?:tickets|agent)$/, { timeout: 10000 });
     } catch {
       if (page.url().includes('/login')) {
         await svc.from('login_attempts').delete().eq('email', email.toLowerCase());
@@ -29,7 +29,7 @@ async function loginAs(page: Page, email: string, password: string, expectSucces
         await page.getByLabel('Email').fill(email);
         await page.getByLabel('Password').fill(password);
         await page.getByRole('button', { name: 'Log in' }).click();
-        await expect(page).toHaveURL(/\/(agent)?$/, { timeout: 15000 });
+        await expect(page).toHaveURL(/\/(?:tickets|agent)$/, { timeout: 15000 });
       }
     }
     // The middleware can briefly redirect back to /login while the auth cookie
@@ -81,7 +81,7 @@ async function purgeMailbox(mailbox: string) {
 // ---------------------------------------------------------------------------
 
 test.describe('Authentication', () => {
-  test('signup flow: valid credentials → auto-confirmed, redirects to home', async ({ page }) => {
+  test('signup flow: valid credentials → auto-confirmed, redirects to My Tickets', async ({ page }) => {
     const uniqueEmail = `signup-test-${Date.now()}@example.com`;
     await page.goto('/signup');
     await page.getByLabel('Display name').fill('Test Signup');
@@ -90,7 +90,7 @@ test.describe('Authentication', () => {
     await page.getByLabel('Confirm password').fill('Password123');
     await page.getByRole('button', { name: 'Sign up' }).click();
     // Auto-confirm is enabled in local dev (config.toml), so signup logs in immediately
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
     await expect(page.getByText('Welcome, Test Signup')).toBeVisible({ timeout: 10000 });
   });
 
@@ -105,10 +105,32 @@ test.describe('Authentication', () => {
     await expect(page.getByRole('alert')).toContainText('uppercase');
   });
 
-  test('login flow: correct credentials → redirects to /', async ({ page }) => {
+  test('login flow: correct credentials → redirects to My Tickets', async ({ page }) => {
     await loginAs(page, 'alice@example.com', 'Password123');
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
     await expect(page.getByText('Welcome, Alice')).toBeVisible();
+  });
+
+  test('login from a ticket notification returns the customer to that ticket', async ({ page }) => {
+    const { createServiceRoleClient } = await import('../helpers/supabase');
+    const { ensureBuiltInAuthMode } = await import('../helpers/auth');
+    const svc = createServiceRoleClient();
+    await ensureBuiltInAuthMode();
+    await svc.from('login_attempts').delete().eq('email', 'alice@example.com');
+    const { data: ticket, error } = await svc.from('tickets')
+      .select('id, slug, title').eq('is_private', false).is('merged_into_id', null).limit(1).single();
+    if (error) throw error;
+
+    const notificationPath = '/tickets/' + ticket.id + '/redirect';
+    await page.goto(notificationPath);
+    await expect(page).toHaveURL((url) =>
+      url.pathname === '/login' && url.searchParams.get('next') === notificationPath,
+    );
+    await page.getByLabel('Email').fill('alice@example.com');
+    await page.getByLabel('Password').fill('Password123');
+    await page.getByRole('button', { name: 'Log in' }).click();
+    await expect(page).toHaveURL('/tickets/' + ticket.id + '/' + ticket.slug);
+    await expect(page.getByRole('heading', { name: '#' + ticket.id + ' ' + ticket.title, exact: true })).toBeVisible();
   });
 
   test('agent landing on / is redirected to /agent', async ({ page }) => {
@@ -165,7 +187,7 @@ test.describe('Authentication', () => {
 
   test('sign out: clears session, redirects to /login', async ({ page }) => {
     await loginAs(page, 'alice@example.com', 'Password123', true);
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
 
     // Open user menu dropdown — force-open if the click doesn't toggle the <details> element on slow CI
     const summary = page.locator('details > summary[aria-haspopup="true"]').first();
@@ -192,12 +214,12 @@ test.describe('Authentication', () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test('authenticated redirect: visiting /login redirects to /', async ({ page }) => {
+  test('authenticated redirect: visiting /login redirects to My Tickets', async ({ page }) => {
     await loginAs(page, 'alice@example.com', 'Password123', true);
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
     await expect(page.getByText('Welcome, Alice')).toBeVisible();
     await page.goto('/login');
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
   });
 
   test('nav bar: shows display name + role badge when logged in as admin', async ({ page }) => {
@@ -221,7 +243,7 @@ test.describe('Authentication', () => {
 
   test('nav bar dropdown: contains Profile and Notification Settings links', async ({ page }) => {
     await loginAs(page, 'alice@example.com', 'Password123', true);
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
 
     // Open the user menu — force-open the <details> element if the click misses on slow CI
     const summary = page.locator('details > summary[aria-haspopup="true"]').first();
@@ -307,7 +329,7 @@ test.describe('Authentication', () => {
 
     // Verify login with new password works
     await loginAs(page, testEmail, 'NewPassword123');
-    await expect(page).toHaveURL('/', { timeout: 10000 });
+    await expect(page).toHaveURL('/tickets', { timeout: 10000 });
 
     // Restore original password
     // (sign in is active, we can use the page context)

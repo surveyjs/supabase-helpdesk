@@ -19,11 +19,6 @@ function ChevronUp() {
   );
 }
 
-/**
- * Collapsed-posts row that visually integrates with the avatar gutter timeline.
- * Renders like a small timeline node with a connector line so it reads as part
- * of the conversation, not as a banner.
- */
 export function CollapsibleTimeline({
   hiddenCount,
   children,
@@ -38,25 +33,16 @@ export function CollapsibleTimeline({
   }
 
   return (
-    <li className="relative list-none">
-      <span
-        aria-hidden="true"
-        className="absolute left-[19px] top-0 bottom-0 w-px bg-gray-200"
-      />
-      <div className="flex gap-3 items-center py-1">
-        <div className="shrink-0 w-10 flex justify-center">
-          <span className="block w-2 h-2 rounded-full bg-gray-300" />
-        </div>
-        <button
-          type="button"
-          onClick={() => setExpanded(true)}
-          className="text-[13px] text-blue-600 hover:text-blue-800 font-medium inline-flex items-center gap-1"
-          data-testid="show-older-posts"
-        >
-          <ChevronUp />
-          Show {hiddenCount} earlier {hiddenCount === 1 ? 'reply' : 'replies'}
-        </button>
-      </div>
+    <li className="flex list-none items-center py-1 pl-13">
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="text-[13px] text-blue-600 hover:text-blue-800 font-medium inline-flex items-center gap-1"
+        data-testid="show-older-posts"
+      >
+        <ChevronUp />
+        Show {hiddenCount} earlier {hiddenCount === 1 ? 'reply' : 'replies'}
+      </button>
     </li>
   );
 }

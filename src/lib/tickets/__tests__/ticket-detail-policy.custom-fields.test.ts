@@ -69,3 +69,15 @@ describe('computeTicketDetailFieldPolicy custom fields', () => {
     expect(p['custom_fields.priority']).toBeUndefined();
   });
 });
+
+describe('computeTicketDetailFieldPolicy privacy in a private category (#142)', () => {
+  it('shows Private read-only, even to agents', () => {
+    const p = computeTicketDetailFieldPolicy(baseInput({ isAgent: true, inPrivateCategory: true }));
+    expect(p.is_private).toEqual({ visible: true, editable: false });
+  });
+
+  it('leaves Private editable for agents in other categories', () => {
+    const p = computeTicketDetailFieldPolicy(baseInput({ isAgent: true }));
+    expect(p.is_private).toEqual({ visible: true, editable: true });
+  });
+});

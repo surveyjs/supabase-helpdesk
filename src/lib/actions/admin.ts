@@ -144,12 +144,16 @@ export async function saveCategories(
   await requireAdminRole();
   const parsed = parseNamedRows(formData, { maxLen: 100, label: 'category' });
   if (parsed.error || !parsed.rows) return { error: parsed.error };
+  // Private categories (#142): the database keeps their tickets private.
+  // parseNamedRows keeps the submitted order, so rows match by index.
+  const submitted = JSON.parse(formData.get('rows') as string) as { is_private?: unknown }[];
+  const rows = parsed.rows.map((r, i) => ({ ...r, is_private: submitted[i]?.is_private === true }));
   const { diffAndSave } = await import('./admin-crud');
   try {
     const result = await diffAndSave({
       table: 'categories',
-      rows: parsed.rows,
-      columns: ['name'],
+      rows,
+      columns: ['name', 'is_private'],
       auditAction: 'update_categories_bulk',
     });
     revalidatePath('/admin/categories');
@@ -1250,14 +1254,23 @@ export async function updateEmailConfig(formData: FormData): Promise<{ message?:
   const serviceClient = createServiceRoleClient();
   const { data: existing } = await serviceClient
     .from('email_config')
-    .select('id, smtp_password')
+    .select('id')
     .limit(1)
     .single();
 
   if (!existing) return { message: 'Email config not found.' };
 
-  // Only overwrite password if a new one was provided
-  const effectivePassword = smtpPassword || existing.smtp_password;
+  // The password lives in Vault; only overwrite it if a new one was provided
+  if (smtpPassword) {
+    try {
+      const { setSecret } = await import('@/lib/email/settings');
+      await setSecret('smtp_password', smtpPassword);
+    } catch (err) {
+      // setSecret's message names the secret, never its value.
+      console.error('[admin] Could not store the SMTP password in Vault:', err instanceof Error ? err.message : 'unknown error');
+      return { message: 'Failed to save email config.' };
+    }
+  }
 
   const { error } = await serviceClient
     .from('email_config')
@@ -1265,7 +1278,7 @@ export async function updateEmailConfig(formData: FormData): Promise<{ message?:
       smtp_host: smtpHost,
       smtp_port: smtpPort,
       smtp_username: smtpUsername,
-      smtp_password: effectivePassword,
+      smtp_password: '',
       sender_email: senderEmail,
       sender_name: senderName,
       is_verified: false,
@@ -1301,12 +1314,12 @@ export async function sendTestEmail(): Promise<{ message?: string; success?: boo
     return { message: 'SMTP not configured. Save your settings first.', success: false };
   }
 
-  const { sendTestEmailRaw } = await import('@/lib/email/send');
+  const { sendTestEmailRaw, resolveSmtpPassword } = await import('@/lib/email/send');
   const result = await sendTestEmailRaw({
     smtp_host: config.smtp_host,
     smtp_port: config.smtp_port,
     smtp_username: config.smtp_username,
-    smtp_password: config.smtp_password,
+    smtp_password: await resolveSmtpPassword(config.smtp_password),
     sender_email: config.sender_email,
     sender_name: config.sender_name,
   }, user.email ?? '');
@@ -1809,56 +1822,6 @@ export async function adminDeleteUser(formData: FormData): Promise<void> {
   await serviceClient.auth.admin.deleteUser(userId);
 
   revalidatePath('/admin/users');
-}
-
-// ============================================================
-// Inbound Email Settings (§15.1–15.6)
-// ============================================================
-
-export async function updateInboundEmailSettings(
-  formData: FormData,
-): Promise<{ message?: string }> {
-  const { supabase, profile: adminProfile } = await requireAdminRole();
-
-  const enabled = formData.get('inbound_email_enabled') === 'on';
-  const replyToAddress = (formData.get('reply_to_address') as string)?.trim() ?? '';
-
-  // Validate reply-to address when inbound is enabled
-  if (enabled && replyToAddress) {
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(replyToAddress)) {
-      return { message: 'Error: Reply-to address must be a valid email.' };
-    }
-  }
-
-  if (enabled && !replyToAddress) {
-    return { message: 'Error: Reply-to address is required when inbound email is enabled.' };
-  }
-
-  const settings: Record<string, string> = {
-    inbound_email_enabled: enabled ? 'true' : 'false',
-    inbound_email_reply_to_address: replyToAddress,
-  };
-
-  const failedKeys: string[] = [];
-  for (const [key, value] of Object.entries(settings)) {
-    const { error: updateError } = await supabase
-      .from('app_settings')
-      .update({ value })
-      .eq('key', key);
-    if (updateError) {
-      failedKeys.push(key);
-    }
-  }
-
-  if (failedKeys.length > 0) {
-    return { message: `Error: Failed to save settings (${failedKeys.join(', ')}).` };
-  }
-
-  await logAudit(supabase, adminProfile.id, 'update_inbound_email_settings', 'app_settings', null, settings);
-
-  revalidatePath('/admin/inbound-email');
-  return { message: 'Inbound email settings saved.' };
 }
 
 // ============================================================

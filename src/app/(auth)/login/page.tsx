@@ -1,5 +1,6 @@
 import { getPublicAuthConfig } from '@/lib/actions/auth-config';
 import { LoginForm } from './LoginForm';
+import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +21,7 @@ export default async function LoginPage({
       config={config}
       callbackError={first(params.error) ? { detail: first(params.error_detail).slice(0, 200) } : null}
       adminPasswordFallback={params.no_redirect !== undefined}
+      returnTo={ticketReturnPath(first(params.next))}
     />
   );
 }

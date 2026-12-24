@@ -10,6 +10,7 @@ import {
   type TimeRange,
   type ReportFilters,
 } from '@/lib/queries/reports';
+import { getAgentStats } from '@/lib/queries/agent-dashboard';
 import { dayStr, effectiveGroupBy, endExclusive, isValidDay } from '@/lib/utils/date-range';
 import { ReportControls } from '@/components/features/reports/ReportControls';
 import { TicketVolumeChart } from '@/components/features/reports/TicketVolumeChart';
@@ -98,6 +99,7 @@ export default async function ReportsPage({ searchParams }: Props) {
     csatData,
     slaData,
     backlogData,
+    stats,
   ] = await Promise.all([
     getTicketVolumeData(timeRange, groupBy, filters, agentScope, svc),
     getResolutionMetrics(timeRange, filters, agentScope, svc),
@@ -105,11 +107,47 @@ export default async function ReportsPage({ searchParams }: Props) {
     getCsatSummaryData(timeRange, agentScope, svc, filters),
     getSlaComplianceData(timeRange, agentScope, svc),
     getBacklogData(agentScope, svc),
+    getAgentStats(user.id),
   ]);
 
   return (
     <div>
       <h1 className="text-2xl font-semibold text-gray-900 mb-6">Reports</h1>
+
+      <details className="mb-6 bg-white rounded-lg border border-gray-200">
+        <summary className="px-4 py-3 cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900 list-none flex items-center justify-between">
+          <span>My Stats (Last 30 Days)</span>
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </summary>
+        <dl className="px-4 pb-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4" data-testid="agent-stats">
+          <div>
+            <dt className="text-xs text-gray-500">Tickets Assigned</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.ticketsAssigned}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">Tickets Resolved</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.ticketsResolved}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">Avg Response Time</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.avgResponseTime}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">Avg Resolution Time</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.avgResolutionTime}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">Avg CSAT Rating</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.avgCsatRating}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-gray-500">SLA Compliance</dt>
+            <dd className="text-lg font-semibold text-gray-900">{stats.slaComplianceRate}</dd>
+          </div>
+        </dl>
+      </details>
 
       <ReportControls rangeStart={rangeStart} rangeEnd={rangeEnd} earliestDate={earliestDate} groupBy={groupBy} isAdmin={isAdmin} types={types} categories={categories} tiers={tiers} />
 

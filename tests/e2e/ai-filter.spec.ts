@@ -1,7 +1,6 @@
 import { test, expect, Page } from './fixtures';
 import { loginViaForm } from '../helpers/auth';
 import { createServiceRoleClient } from '../helpers/supabase';
-import { openViewsFilters } from '../helpers/agent-dashboard';
 
 async function loginAsAgent(page: Page) {
   await loginViaForm(page, 'agent.smith@example.com');
@@ -68,14 +67,14 @@ async function mockAiFilterAction(
 }
 
 /**
- * Open /agent (or `path`) with the Views & Filters panel expanded, rendered
- * with the AI filter on or off.
+ * Open /agent (or `path`) once its filter control (or, for a saved AI view,
+ * the AI prompt) has rendered, with the AI filter on or off.
  *
  * ai_filter_enabled is global, and /admin/ai autosaves its whole form
  * (ai-features.spec.ts), writing every AI toggle back with the value it had
  * when that page loaded. A parallel worker can so flip the flag after we
- * set it. The pill renders with the panel, so once the panel is open its
- * presence tells which value the page saw. Re-apply and reload only when the
+ * set it. The pill renders with the filter control, so once the control is
+ * shown its presence tells which value the page saw. Re-apply and reload only when the
  * stored flag shows someone else changed it; otherwise return and let the
  * test's own assertions report what the page did.
  */
@@ -85,8 +84,10 @@ async function gotoAgentWithAiFilter(page: Page, enabled: boolean, path = '/agen
   for (let attempt = 1; ; attempt++) {
     await enableAiFilter(enabled);
     await page.goto(path);
-    // Shared helper waits for the post-hydration mount at xl instead of collapsing the panel.
-    await openViewsFilters(page);
+    await expect(
+      page.getByTestId('filter-survey').getByRole('button', { name: /^All Filters/ })
+        .or(page.getByPlaceholder("Describe what you're looking for…")),
+    ).toBeVisible({ timeout: 10000 });
     if ((await pill.count()) > 0 === enabled) return;
     const { data, error } = await svc.from('app_settings').select('value').eq('key', 'ai_filter_enabled').single();
     if (error) throw new Error(`read ai_filter_enabled: ${error.message}`);

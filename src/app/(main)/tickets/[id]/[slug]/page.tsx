@@ -1,7 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createServerClient } from '@/lib/supabase/server';
-import { requireAuth } from '@/lib/supabase/auth';
+import { getUser } from '@/lib/supabase/auth';
 import { generateSlug } from '@/lib/utils/slug';
 import { renderMarkdown } from '@/lib/utils/markdown';
 import { formatRelativeTime } from '@/lib/utils/time';
@@ -30,11 +30,11 @@ import { AiTicketSummary } from './AiTicketSummary';
 import { GenerateKbArticleButton } from './GenerateKbArticleButton';
 import { TicketTabs } from './TicketTabs';
 import { MarkAsDuplicateForm } from './MarkAsDuplicateForm';
-import { MergeTicketForm } from './MergeTicketForm';
 import { CloneTicketButton } from './CloneTicketButton';
 import { CloneCommentButton } from './CloneCommentButton';
 import { TicketSidebarSurvey } from './TicketSidebarSurvey';
 import { TicketSaveStatus } from './TicketSaveStatus';
+import { TicketSubscriptionForm } from './TicketSubscriptionForm';
 import { TicketTagChips } from './TicketTagChips';
 import { ActivityLogItem } from './ActivityLogItem';
 import { buildActivityDescriptor, isActivityVisibleToNonAgent } from '@/lib/tickets/activity-log';
@@ -43,10 +43,12 @@ import {
   parseTicketDetailUserTemplate,
 } from '@/lib/constants/survey-ui-config';
 import { computeTicketDetailFieldPolicy } from '@/lib/tickets/ticket-detail-policy';
+import { LICENSE_STATUS_FIELD, ticketLicenseStatus } from '@/lib/tickets/license';
 import {
   applyTemplatePolicy,
   hasVisibleQuestion,
   injectTemplateChoices,
+  applyAgentSidebarLayout,
 } from '@/lib/tickets/apply-template-policy';
 import { inlineAttachmentIds } from '@/lib/tickets/inline-attachments';
 import { POST_ACTION_CLASS } from './post-action-class';
@@ -56,8 +58,7 @@ import { SHORTCUTS_SETTING_KEY, SHORTCUT_ACTIONS, resolveShortcuts } from '@/lib
 import { convertPostKind } from '@/lib/actions/agent';
 import { ChangeOwnerControl } from './ChangeOwnerControl';
 import { TicketDetailsPanel } from './TicketDetailsPanel';
-import { TICKET_DETAILS_COLLAPSED_COOKIE } from './ticket-details-cookie';
-import { cookies } from 'next/headers';
+import { PublicTicketView } from './PublicTicketView';
 import {
   injectCustomFieldsPanel,
   canViewCustomField,
@@ -95,7 +96,11 @@ export default async function TicketDetailPage({
   params: Promise<{ id: string; slug: string }>;
 }) {
   const { id, slug } = await params;
-  const user = await requireAuth();
+  const viewer = await getUser();
+  // Visitors who are not signed in get a read-only page, if public access is
+  // allowed and the ticket is public; otherwise they are sent to log in.
+  if (!viewer) return <PublicTicketView id={id} slug={slug} />;
+  const user = viewer;
   const supabase = await createServerClient();
 
   // Fetch ticket
@@ -106,7 +111,8 @@ export default async function TicketDetailPage({
       created_at, updated_at, duplicate_of_id, merged_into_id,
       creator_id, assigned_agent_id, type_id, category_id, custom_fields,
       source_article_id,
-      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id)
+      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id, tier_expires_at, tier:subscription_tiers(display_name)),
+      category:categories(is_private)
     `)
     .eq('id', id)
     .single();
@@ -115,6 +121,9 @@ export default async function TicketDetailPage({
 
   // Extract FK relations (Supabase returns arrays for embedded selects)
   const creator = Array.isArray(ticket.creator) ? ticket.creator[0] : ticket.creator;
+  const ticketCategory = Array.isArray(ticket.category) ? ticket.category[0] : ticket.category;
+  // Tickets in a private category are always private (#142).
+  const inPrivateCategory = ticketCategory?.is_private === true;
 
   // Slug redirect
   const correctSlug = generateSlug(ticket.title);
@@ -141,6 +150,29 @@ export default async function TicketDetailPage({
     .single();
 
   const isAgent = profile?.role === 'agent' || profile?.role === 'admin';
+  let mergeDestination: { id: number; href: string } | null = null;
+  if (!isAgent && ticket.merged_into_id) {
+    // Use the viewer's session for each hop so private destinations stay private.
+    const visited = new Set([ticket.id]);
+    let destinationId: number | null = ticket.merged_into_id;
+    while (destinationId !== null && !visited.has(destinationId)) {
+      visited.add(destinationId);
+      const { data: destination } = await supabase
+        .from('tickets')
+        .select('id, title, merged_into_id')
+        .eq('id', destinationId)
+        .maybeSingle();
+      if (!destination) break;
+      if (!destination.merged_into_id) {
+        mergeDestination = {
+          id: destination.id,
+          href: `/tickets/${destination.id}/${generateSlug(destination.title)}`,
+        };
+        break;
+      }
+      destinationId = destination.merged_into_id;
+    }
+  }
   const viewerTier = Array.isArray(profile?.tier) ? profile?.tier[0] : profile?.tier;
   const nowIso = new Date().toISOString();
   const tierExpired = !!profile?.tier_expires_at && profile.tier_expires_at < nowIso;
@@ -216,9 +248,6 @@ export default async function TicketDetailPage({
     `)
     .eq('ticket_id', ticket.id)
     .order('created_at', { ascending: true });
-
-  const detailsCollapsed =
-    (await cookies()).get(TICKET_DETAILS_COLLAPSED_COOKIE)?.value === '1';
 
   // Fetch activity log
   const { data: activityLog } = await supabase
@@ -310,6 +339,23 @@ export default async function TicketDetailPage({
       commentsByParentPost.set(parentPostId, arr);
     }
   }
+  // Posts that someone other than the viewer replied to, at any depth. The
+  // viewer can't delete those even when they wrote them: deleting a post
+  // deletes its replies (#141; the posts_delete policy checks the same).
+  const repliedByOthers = new Set<string>();
+  for (const p of renderedPosts) {
+    const replyAuthor = Array.isArray(p.author) ? p.author[0] : p.author;
+    if (replyAuthor?.id === user.id) continue;
+    const pending = [p.parent_post_id, p.parent_comment_id];
+    while (pending.length > 0) {
+      const ancestorId = pending.pop();
+      if (!ancestorId || repliedByOthers.has(ancestorId)) continue;
+      repliedByOthers.add(ancestorId);
+      const ancestor = postById.get(ancestorId);
+      if (ancestor) pending.push(ancestor.parent_post_id, ancestor.parent_comment_id);
+    }
+  }
+
   // Stable order: by created_at ascending within a post
   for (const [k, arr] of commentsByParentPost) {
     arr.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
@@ -442,6 +488,8 @@ export default async function TicketDetailPage({
       (isAgent && post.post_type !== 'note')
       || (isAgent && post.post_type === 'note' && isCurrentUser)
       || (profile?.role === 'admin' && post.post_type === 'note')
+      // Authors delete their own reply or comment until someone else replies (#141).
+      || (isCurrentUser && !isNote && !isDraft && !repliedByOthers.has(post.id))
     );
     const canTogglePrivacy = isAgent && !isOriginal && !isNote;
     const canReplyToPost = canReply && !isDraft && !isNote && context === 'thread';
@@ -783,6 +831,13 @@ export default async function TicketDetailPage({
 
   const ticketCustomFields = (ticket.custom_fields ?? {}) as Record<string, unknown>;
   const ownerFields = isAgent ? await loadUserFields(supabase, ticket.creator_id, { staff: true }) : [];
+  const ownerLicenseField = ownerFields.find((field) => field.name === LICENSE_STATUS_FIELD);
+  const ownerLicenseValue = ownerLicenseField && formatUserFieldValue(ownerLicenseField, ownerLicenseField.value);
+  const ownerTier = Array.isArray(creator?.tier) ? creator.tier[0] : creator?.tier;
+  const ownerTierActive = ownerTier && (!creator?.tier_expires_at || Date.parse(creator.tier_expires_at) > Date.parse(nowIso));
+  const ownerLicenseStatus = ownerLicenseValue && ownerLicenseValue !== '—'
+    ? ownerLicenseValue
+    : (ownerTierActive ? ownerTier.display_name : null) ?? ticketLicenseStatus(ticketCustomFields);
   const isOwner = ticket.creator_id === user.id;
 
   // Fetch CSAT rating
@@ -865,6 +920,7 @@ export default async function TicketDetailPage({
     isMerged: !!ticket.merged_into_id,
     isOwner,
     isBlocked,
+    inPrivateCategory,
     hasTypes: allTypes.length > 0,
     hasTags: allTags.length > 0,
     tierKey: viewerTierKey,
@@ -883,7 +939,14 @@ export default async function TicketDetailPage({
     detailFieldPolicy,
   );
 
-  const sidebarTemplateJson = injectTemplateChoices(trimmedTemplate, {
+  if (isAgent) applyAgentSidebarLayout(trimmedTemplate);
+
+  const showSubscriptionForm = hasVisibleQuestion(trimmedTemplate, 'is_following');
+  const surveyTemplate = showSubscriptionForm
+    ? applyTemplatePolicy(trimmedTemplate, { is_following: { visible: false, editable: false } })
+    : trimmedTemplate;
+
+  const sidebarTemplateJson = injectTemplateChoices(surveyTemplate, {
     type_id: [
       { value: '', text: 'None' },
       ...allTypes.map((t) => ({ value: t.id, text: t.name })),
@@ -925,7 +988,14 @@ export default async function TicketDetailPage({
   // Closed tickets can't be deleted: hide the row instead of showing a disabled button.
   const showDeleteRow =
     profile?.role === 'admin' && !ticket.merged_into_id && ticket.status !== 'closed';
-  const showAdvancedRow = isAgent && !ticket.merged_into_id && !ticket.duplicate_of_id;
+  const actionTicket = {
+    id: ticket.id,
+    title: ticket.title,
+    status: ticket.status,
+    contact: creatorName,
+    isPrivate: ticket.is_private,
+  };
+  const showTicketActions = isAgent && !ticket.merged_into_id && !ticket.duplicate_of_id;
   const showKbArticleRow =
     isAgent && ticket.status === 'closed' && aiGenerateKbArticleEnabled && !ticket.merged_into_id;
   // Sidebar detail groups: each <section> and its <dl> are subgrids of one
@@ -941,13 +1011,32 @@ export default async function TicketDetailPage({
     [...ticketTags, ...allTags].map((t) => [t.id, t.color] as const),
   );
 
-  const hasAnySidebarSurveyField = Object.values(detailFieldPolicy).some((p) => p.visible);
+  const hasAnySidebarSurveyField = Object.entries(detailFieldPolicy).some(
+    ([name, policy]) => policy.visible && (!showSubscriptionForm || name !== 'is_following'),
+  );
+
+  const ticketHeader = (
+    <div className="mb-4">
+      <EditableTitle ticketId={ticket.id} title={ticket.title} canEdit={canEditTitle} />
+      <div className="flex flex-wrap items-center gap-x-2 mt-1 text-sm text-gray-500">
+        <time title={new Date(ticket.created_at).toLocaleString()}>{formatRelativeTime(ticket.created_at)}</time>
+        <span>·</span>
+        <span>
+          <DisplayName
+            userId={ticket.creator_id}
+            displayName={creatorName}
+            isCurrentUserAgent={isAgent}
+          />
+        </span>
+      </div>
+    </div>
+  );
 
   return (
     <div className="relative left-1/2 right-1/2 w-screen -translate-x-1/2 px-6">
       {/* Duplicate banner */}
       {ticket.duplicate_of_id && (
-        <div className="mb-4 p-3 rounded bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm">
+        <div className="mb-4 p-3 rounded bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm" data-testid="duplicate-banner">
           This ticket has been marked as a duplicate of{' '}
           <Link
             href={`/tickets/${ticket.duplicate_of_id}/redirect`}
@@ -961,7 +1050,7 @@ export default async function TicketDetailPage({
               <input type="hidden" name="ticket_id" value={ticket.id} />
               <button
                 type="submit"
-                className="text-xs text-red-600 hover:text-red-800 underline"
+                className="rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-600"
                 data-testid="remove-duplicate-link-btn"
               >
                 Remove duplicate link
@@ -974,40 +1063,41 @@ export default async function TicketDetailPage({
       {/* Merge banner */}
       {ticket.merged_into_id && (
         <div className="mb-4 p-4 rounded bg-blue-50 border border-blue-200 text-blue-800 text-sm" data-testid="merge-banner">
-          This ticket has been merged into{' '}
-          <Link
-            href={`/tickets/${ticket.merged_into_id}/redirect`}
-            className="text-blue-600 hover:text-blue-800 font-medium"
-          >
-            #{ticket.merged_into_id}
-          </Link>
-          . All posts have been moved. Please continue the conversation there.
+          {isAgent ? (
+            <>
+              This ticket has been merged into{' '}
+              <Link
+                href={`/tickets/${ticket.merged_into_id}/redirect`}
+                className="text-blue-600 hover:text-blue-800 font-medium"
+              >
+                #{ticket.merged_into_id}
+              </Link>
+              . All posts have been moved. Please continue the conversation there.
+            </>
+          ) : (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <p>
+                {mergeDestination
+                  ? <>This ticket was merged into ticket <strong>#{mergeDestination.id}</strong>.</>
+                  : 'This ticket was merged with another support request.'}
+              </p>
+              {mergeDestination && (
+                <Link
+                  href={mergeDestination.href}
+                  className="inline-flex w-full justify-center rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 sm:w-auto sm:shrink-0"
+                >
+                  Continue the conversation
+                </Link>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Two-column layout: fluid content + 400px information panel (collapsible, #114) */}
+      {/* Two-column layout: fluid content + 400px information panel */}
       <div className="flex flex-col lg:flex-row gap-6">
-        {/* LEFT: Main content area */}
         <div className="w-full flex-1 min-w-0" data-testid="ticket-main-content">
-          {/* Subject */}
-          <div className="mb-4">
-            <EditableTitle ticketId={ticket.id} title={ticket.title} canEdit={canEditTitle} />
-            <div className="flex flex-wrap items-center gap-x-2 mt-1 text-sm text-gray-500">
-              <span className="font-mono" data-testid="ticket-number">#{ticket.id}</span>
-              <span>·</span>
-              <time title={new Date(ticket.created_at).toLocaleString()}>{formatRelativeTime(ticket.created_at)}</time>
-              <span>·</span>
-              <span>
-                <DisplayName
-                  userId={ticket.creator_id}
-                  displayName={creatorName}
-                  isCurrentUserAgent={isAgent}
-                />
-              </span>
-            </div>
-          </div>
-
-          {/* Thread / Notes / Logs tabs */}
+          {ticketHeader}
           <TicketTabs
             threadContent={
               <div className="space-y-4">
@@ -1057,18 +1147,17 @@ export default async function TicketDetailPage({
           />
         </div>
 
-        {/* RIGHT: Sidebar */}
-        <TicketDetailsPanel initialCollapsed={detailsCollapsed}>
+        <TicketDetailsPanel>
           <div className="bg-white rounded-lg border border-gray-200 p-4 mb-4">
-            {/* Autosave status (issue #77); the ticket number lives in the header meta line */}
+            {/* Autosave status (issue #77) */}
             {hasAnySidebarSurveyField && (
-              <div className="mb-3 flex items-center justify-end gap-2">
+              <div className="mb-3 flex items-center justify-end gap-2 has-[span:empty]:mb-0">
                 <TicketSaveStatus ticketId={ticket.id} />
               </div>
             )}
 
             {ticket.merged_into_id && (
-              <p className="mb-3 text-xs text-gray-500 italic">Read-only (merged)</p>
+              <p className="mb-3 text-xs text-gray-500 italic">Read-only</p>
             )}
 
             {/* Editable info via SurveyJS template (per-tier configurable) */}
@@ -1078,8 +1167,15 @@ export default async function TicketDetailPage({
                   ticketId={ticket.id}
                   templateJson={sidebarTemplateJson}
                   initial={sidebarTemplateInitial}
+                  allowSelfAssignment={isAgent && !ticket.merged_into_id}
                   tagColors={tagColors}
                 />
+              </div>
+            )}
+
+            {showSubscriptionForm && (
+              <div className="mb-3 border-y border-gray-200 py-3">
+                <TicketSubscriptionForm ticketId={ticket.id} isFollowing={isFollowing} />
               </div>
             )}
 
@@ -1103,8 +1199,14 @@ export default async function TicketDetailPage({
                     )}
                     {isAgent && !ticket.merged_into_id && <ChangeOwnerControl ticketId={ticket.id} />}
                   </dd>
-                  {/* The owner's user fields (#103), for agents */}
-                  {ownerFields.map((f) => (
+                  {isAgent && (ownerLicenseStatus || ownerLicenseField) && (
+                    <>
+                      <dt className="text-gray-500">{LICENSE_STATUS_FIELD}</dt>
+                      <dd className="text-gray-900" data-testid="ticket-owner-license-status">{ownerLicenseStatus ?? '—'}</dd>
+                    </>
+                  )}
+                  {/* The owner's other user fields (#103), for agents */}
+                  {ownerFields.filter((field) => field.name !== LICENSE_STATUS_FIELD).map((f) => (
                     <div key={f.id} className="contents" data-testid={`owner-field-${f.name}`}>
                       <dt className="text-gray-500">{f.name}</dt>
                       <dd className="text-gray-900">{formatUserFieldValue(f, f.value)}</dd>
@@ -1156,31 +1258,18 @@ export default async function TicketDetailPage({
                 </section>
               )}
 
-              {(showAdvancedRow || showDeleteRow) && (
-                <section aria-labelledby="ticket-sidebar-actions" className={GROUP_SECTION}>
+              {(showTicketActions || showDeleteRow) && (
+                <section aria-labelledby="ticket-sidebar-actions" className={`${GROUP_SECTION} border-t border-gray-200 pt-3`}>
                   <h3 id="ticket-sidebar-actions" className={GROUP_HEADING}>Actions</h3>
-                  <dl className={GROUP_LIST}>
-                    {showAdvancedRow && (
+                  <div className="col-span-2 flex flex-col gap-2">
+                    {showTicketActions && (
                       <>
-                        <dt className="text-gray-500">Advanced</dt>
-                        <dd>
-                          <div className="flex flex-wrap gap-2">
-                            <MarkAsDuplicateForm ticketId={ticket.id} />
-                            <MergeTicketForm ticketId={ticket.id} />
-                            <CloneTicketButton ticketId={ticket.id} />
-                          </div>
-                        </dd>
+                        <MarkAsDuplicateForm ticket={actionTicket} />
+                        <CloneTicketButton ticketId={ticket.id} />
                       </>
                     )}
-                    {showDeleteRow && (
-                      <>
-                        <dt className="text-gray-500">Delete</dt>
-                        <dd>
-                          <DeleteTicketButton ticketId={ticket.id} />
-                        </dd>
-                      </>
-                    )}
-                  </dl>
+                    {showDeleteRow && <DeleteTicketButton ticketId={ticket.id} />}
+                  </div>
                 </section>
               )}
             </div>
@@ -1267,15 +1356,25 @@ export default async function TicketDetailPage({
               />
             )}
 
-            {/* Follow status (owner / blocked / agent counter — toggle is in the SurveyJS form) */}
             {(isTicketOwner || (isAgent && followers.length > 0)) && (
-              <div className="mt-3 border-t border-gray-200 pt-3" data-testid="follow-section">
-                <div className="flex items-center gap-2">
-                  {isTicketOwner && <span className="text-xs text-gray-500">Following (owner)</span>}
-                  {isAgent && followers.length > 0 && (
-                    <span className="text-xs text-gray-400">{followers.length} follower{followers.length !== 1 ? 's' : ''}</span>
-                  )}
-                </div>
+              <div className="mt-3 space-y-2 border-t border-gray-200 pt-3" data-testid="follow-section">
+                {isTicketOwner && <p className="text-xs text-gray-500">Following (owner)</p>}
+                {isAgent && followers.length > 0 && (
+                  <section aria-labelledby="ticket-sidebar-followers" className="space-y-1">
+                    <h3 id="ticket-sidebar-followers" className={GROUP_HEADING}>Followers</h3>
+                    <ul className="space-y-1 text-sm">
+                      {followers.map((follower) => (
+                        <li key={follower.user_id} className="break-words">
+                          <DisplayName
+                            userId={follower.user_id}
+                            displayName={follower.display_name}
+                            isCurrentUserAgent={isAgent}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
               </div>
             )}
 

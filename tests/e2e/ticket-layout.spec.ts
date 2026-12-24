@@ -153,15 +153,28 @@ test.describe('Ticket thread layout', () => {
   });
 
   test('ticket number shows in header', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'agent.smith@example.com');
     await page.goto(url);
     const id = url.split('/')[2];
-    const num = page.getByTestId('ticket-main-content').getByText(`#${id}`, { exact: true });
+    const num = page.getByRole('heading', { level: 1 }).getByTestId('ticket-number');
+    await expect(num).toHaveText(`#${id}`);
     await expect(num).toBeVisible();
+    const sidebar = page.getByTestId('ticket-sidebar');
     const tabs = await page.getByRole('tab').first().boundingBox();
     const numBox = await num.boundingBox();
     expect(numBox!.y).toBeLessThan(tabs!.y);
-    await expect(page.getByTestId('ticket-sidebar').getByText(`#${id}`, { exact: true })).toHaveCount(0);
+    const titleRow = await page.getByTestId('ticket-main-content').boundingBox();
+    const sidebarBox = await sidebar.boundingBox();
+    expect(sidebarBox!.y).toBeCloseTo(titleRow!.y, 0);
+    await expect(sidebar.getByText(`#${id}`, { exact: true })).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('tab', { name: 'Details', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByTestId('ticket-sidebar-survey')).toBeVisible();
+    const thread = await page.getByTestId('ticket-main-content').boundingBox();
+    const mobileSidebar = await sidebar.boundingBox();
+    expect(mobileSidebar!.y).toBeGreaterThan(thread!.y + thread!.height);
   });
 
   test('closed ticket has no delete row', async ({ page }) => {
@@ -180,36 +193,63 @@ test.describe('Ticket thread layout', () => {
     await expect(page.getByText(/\d+ followers?/)).toHaveCount(1);
   });
 
-  test('advanced actions share one style and are not truncated', async ({ page }) => {
+  test('ticket actions use full-width SurveyJS buttons in a stack', async ({ page }) => {
     await loginViaForm(page, 'agent.smith@example.com');
     await page.goto(url);
     const btns = [
-      page.getByTestId('mark-duplicate-btn'),
-      page.getByTestId('merge-ticket-btn'),
-      page.getByTestId('clone-ticket-btn'),
+      page.getByRole('button', { name: 'Mark as Duplicate', exact: true }),
+      page.getByRole('button', { name: 'Clone', exact: true }),
     ];
+    const actions = page.getByRole('region', { name: 'Actions', exact: true });
+    await expect(actions.getByText('Advanced', { exact: true })).toHaveCount(0);
+    const section = (await actions.boundingBox())!;
     const bgs = new Set<string>();
+    let previousBottom = section.y;
     for (const b of btns) {
       await expect(b).toBeVisible();
+      const bounds = (await b.boundingBox())!;
+      expect(bounds.x).toBeCloseTo(section.x, 0);
+      expect(bounds.width).toBeCloseTo(section.width, 0);
+      await expect(b).toHaveClass(/\bsd-action\b/);
+      expect(bounds.y).toBeGreaterThan(previousBottom);
+      previousBottom = bounds.y + bounds.height;
       bgs.add(await b.evaluate((el) => getComputedStyle(el).backgroundColor));
       expect(await b.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     expect(bgs.size).toBe(1);
-    await expect(btns[1]).toHaveText('Merge into…');
+    await expect(actions.getByRole('button', { name: 'Merge into…', exact: true })).toHaveCount(0);
   });
 
-  test('private and follow checkboxes are close together', async ({ page }) => {
+  test('ticket notifications can be unsubscribed from and subscribed to again', async ({ page }) => {
     await loginViaForm(page, 'agent.smith@example.com');
+    const actionBarHydrationErrors: string[] = [];
+    page.on('console', (message) => {
+      const text = message.text();
+      if (message.type() === 'error' && text.includes('hydrated') && text.includes('sv-action_')) {
+        actionBarHydrationErrors.push(text);
+      }
+    });
     await page.goto(url);
+
     const survey = page.getByTestId('ticket-sidebar-survey');
-    const priv = survey.getByText('Private ticket', { exact: true });
-    const follow = survey.getByText('Follow this ticket', { exact: true });
-    await expect(priv).toBeVisible();
-    await expect(follow).toBeVisible();
-    const a = (await priv.boundingBox())!;
-    const b = (await follow.boundingBox())!;
-    const gap = b.y >= a.y + a.height - 2 ? b.y - (a.y + a.height) : b.x - (a.x + a.width);
-    expect(gap).toBeLessThanOrEqual(12);
+    await expect(survey.getByText('Private ticket', { exact: true })).toBeVisible();
+    await expect(survey.getByText('Follow this ticket', { exact: true })).toHaveCount(0);
+
+    const notifications = page.getByRole('region', { name: 'Notifications', exact: true });
+    const unfollow = notifications.getByRole('button', { name: 'Unfollow this ticket', exact: true });
+    const follow = notifications.getByRole('button', { name: 'Follow this ticket', exact: true });
+    await expect(unfollow).toBeVisible();
+    expect((await unfollow.boundingBox())!.width).toBeCloseTo((await notifications.boundingBox())!.width, 0);
+    await unfollow.click();
+    try {
+      await expect(follow).toBeVisible();
+      await page.reload();
+      await expect(follow).toBeVisible();
+    } finally {
+      if (await follow.isVisible()) await follow.click();
+    }
+    await expect(unfollow).toBeVisible();
+    expect(actionBarHydrationErrors).toEqual([]);
   });
 
   test('post actions are on one row', async ({ page }) => {
@@ -257,33 +297,44 @@ test.describe('Ticket thread layout', () => {
     await expect(page.getByTestId('reopen-hint')).toHaveCount(0);
   });
 
-  test('ticket details panel collapses, stays collapsed after a reload, and expands again (#114)', async ({ page }) => {
+  test('agent ticket details stay open and align with the ticket header', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'agent.smith@example.com');
+    await page.context().addCookies([{
+      name: 'hd_ticket_details_collapsed',
+      value: '1',
+      url: page.url(),
+    }]);
+    await page.goto(url);
+
+    const sidebar = page.getByTestId('ticket-sidebar');
+    await expect(sidebar.getByTestId('ticket-sidebar-survey')).toBeVisible();
+    await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
+    const main = page.getByTestId('ticket-main-content');
+    await expect(main.getByRole('heading', { level: 1 })).toBeVisible();
+    const sidebarBox = (await sidebar.boundingBox())!;
+    const mainBox = (await main.boundingBox())!;
+    expect(sidebarBox.y).toBeCloseTo(mainBox.y, 0);
+    expect(sidebarBox.x).toBeGreaterThan(mainBox.x);
+  });
+
+  test('customer ticket details stay open even with a legacy collapsed preference', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginViaForm(page, 'alice@example.com');
+    await page.context().addCookies([{
+      name: 'hd_ticket_details_collapsed',
+      value: '1',
+      url: page.url(),
+    }]);
     await page.goto(url);
     const sidebar = page.getByTestId('ticket-sidebar');
-    const toggle = page.getByTestId('ticket-details-toggle');
-    const survey = page.getByTestId('ticket-sidebar-survey');
-    await expect(survey).toBeVisible();
-    const mainBefore = (await page.getByTestId('ticket-main-content').boundingBox())!.width;
-
-    await toggle.click();
-    await expect(sidebar).toHaveAttribute('data-collapsed', 'true');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(survey).toBeHidden();
-    // The thread takes the freed width.
-    await expect.poll(async () => (await page.getByTestId('ticket-main-content').boundingBox())!.width)
-      .toBeGreaterThan(mainBefore + 200);
-
+    const details = sidebar.getByRole('heading', { name: 'People', exact: true });
+    await expect(details).toBeVisible();
+    await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'true');
-    await expect(page.getByTestId('ticket-sidebar-survey')).toBeHidden();
-
-    await page.getByTestId('ticket-details-toggle').click();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'false');
-    await expect(page.getByTestId('ticket-sidebar-survey')).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId('ticket-sidebar')).toHaveAttribute('data-collapsed', 'false');
+    await expect(details).toBeVisible();
+    await expect(sidebar.getByTestId('ticket-details-toggle')).toHaveCount(0);
   });
 
   test('sidebar details are labelled sections with h3 headings and paired dt/dd', async ({ page }) => {

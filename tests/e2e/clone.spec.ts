@@ -97,8 +97,8 @@ test.describe('Clone ticket / comment (issue #49)', () => {
     await page.goto(`/tickets/${ticketCloneSourceId}/e2e-clone-source`);
 
     // The Clone control is a link to the prefilled create page (no write yet).
-    await expect(page.getByTestId('clone-ticket-btn')).toBeVisible({ timeout: 10000 });
-    await page.getByTestId('clone-ticket-btn').click();
+    await expect(page.getByRole('button', { name: 'Clone', exact: true })).toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: 'Clone', exact: true }).click();
 
     await page.waitForURL(/\/tickets\/new/, { timeout: 10000 });
     await expect(page.locator('#title')).toHaveValue(/^Copy of /);
@@ -116,7 +116,7 @@ test.describe('Clone ticket / comment (issue #49)', () => {
     await loginViaForm(page, 'agent.smith@example.com');
     await page.goto(`/tickets/${ticketCloneSourceId}/e2e-clone-source`);
 
-    await page.getByTestId('clone-ticket-btn').click();
+    await page.getByRole('button', { name: 'Clone', exact: true }).click();
     await page.waitForURL(/\/tickets\/new/, { timeout: 10000 });
     await expect(page.locator('#title')).toHaveValue(/^Copy of /);
 
@@ -205,7 +205,7 @@ test.describe('Clone ticket / comment (issue #49)', () => {
 
     // Clone Ticket lives on a ticket whose only post is the original.
     await page.goto(`/tickets/${ticketCloneSourceId}/e2e-clone-source`);
-    await expect(page.getByTestId('clone-ticket-btn')).not.toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('button', { name: 'Clone', exact: true })).not.toBeVisible({ timeout: 5000 });
 
     // Clone Comment only renders on non-original posts — check the ticket that
     // actually has a clonable reply, otherwise the assertion is vacuous.

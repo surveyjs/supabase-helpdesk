@@ -83,17 +83,7 @@ test.describe('Posts, Comments & Notes', () => {
     // Wait for the form to fully render before interacting
     await expect(page.getByRole('button', { name: 'Create Ticket' })).toBeVisible({ timeout: 10000 });
 
-    const typeSelect = page.getByLabel('Type');
-    const issueOption = typeSelect.locator('option').filter({ hasText: 'Issue' });
-    // Types are server-rendered; if server query failed, reload once
-    if (await issueOption.count() === 0) {
-      await page.reload();
-      await expect(page.getByRole('button', { name: 'Create Ticket' })).toBeVisible({ timeout: 10000 });
-    }
-    await expect(issueOption).toBeAttached({ timeout: 10000 });
-
     await page.getByLabel('Title').fill('E2E Posts Test Ticket');
-    await typeSelect.selectOption({ label: 'Issue' });
     const editor = page.getByTestId('markdown-editor').first();
     await editor.locator('textarea[name="textarea"]').fill('This is the original post body for E2E post tests.');
     await expect(editor.locator('textarea[name="body"]')).toHaveValue(
@@ -245,7 +235,8 @@ test.describe('Posts, Comments & Notes', () => {
     // After a successful submission the comment form collapses back to the
     // Reply trigger on the parent post card.
     await expect(rootReplyCard.locator('[data-testid="add-comment-btn"]')).toBeVisible({ timeout: 15000 });
-    await expect(rootReplyCard.locator('form')).toHaveCount(0);
+    // The composer is gone; Alice's own comments keep their Delete forms (#141).
+    await expect(rootReplyCard.locator('form:has(textarea)')).toHaveCount(0);
     await expect(page.getByText(commentText).first()).toBeVisible({ timeout: 15000 });
   });
 
@@ -270,6 +261,10 @@ test.describe('Posts, Comments & Notes', () => {
         .filter({ hasText: 'Internal agent note content.' })
         .first(),
     ).toBeVisible({ timeout: 10000 });
+
+    // #147: the note form stays open, and its editor is empty again.
+    await expect(noteEditor.locator('textarea[name="textarea"]')).toHaveValue('');
+    await expect(page.locator('form textarea[name="body"]').last()).toHaveValue('');
   });
 
   test('note not visible to regular user', async ({ page }) => {

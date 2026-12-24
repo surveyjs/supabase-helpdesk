@@ -1,15 +1,15 @@
 'use server';
 
 import { createServiceRoleClient } from '@/lib/supabase/server';
-import { sendEmail } from '@/lib/email/send';
+import { sendEmail, TICKET_MESSAGE_ID_RE } from '@/lib/email/send';
 import { renderTemplate } from '@/lib/email/templates';
 import { notifyTicketRecipients, notifyAgent } from '@/lib/email/notify';
 import { generateSlug } from '@/lib/utils/slug';
 import { sanitizeSvg } from '@/lib/utils/svg-sanitize';
-import { initializeSlaTimer, stopFirstResponseTimer, resumeSlaTimer } from '@/lib/utils/sla';
+import { initializeSlaTimer, resumeSlaTimer } from '@/lib/utils/sla';
 import { screenNewTicket } from '@/lib/spam-screen';
 import { cancelCsatSurvey } from '@/lib/utils/csat';
-import { stripEmailSignature, extractTicketIdFromSubject } from '@/lib/utils/email-parser';
+import { stripEmailSignature, extractTicketIdFromSubject, normalizeMessageId } from '@/lib/utils/email-parser';
 import { runtimeConfig } from '@/lib/runtime-config';
 
 // ============================================================
@@ -22,6 +22,8 @@ export type InboundEmailPayload = {
   text: string;        // Plain text body
   html?: string;       // HTML body (fallback)
   messageId?: string;  // Message-ID header for idempotency
+  inReplyTo?: string;
+  references?: string[];
   attachments?: InboundAttachment[];
 };
 
@@ -262,134 +264,279 @@ async function handleInboundAttachments(
 // Main Processing Action
 // ============================================================
 
+/**
+ * Process one inbound email. `success: false` means it was not processed and
+ * should be delivered again (the webhook answers 500 so the provider retries);
+ * every outcome that must not be retried (disabled, unknown sender, no access,
+ * auto-reply sent, duplicate delivery) is `success: true`.
+ */
 export async function processInboundEmail(
   payload: InboundEmailPayload,
 ): Promise<{ success: boolean; error?: string }> {
+  const supabase = createServiceRoleClient();
+  const messageId = payload.messageId?.trim() || null;
+  let claimed = false;
+
   try {
-    const supabase = createServiceRoleClient();
-
-    const senderEmail = payload.from.toLowerCase().trim();
-    const subject = payload.subject?.trim() ?? '(no subject)';
-    let body = payload.text ?? '';
-
-    // If only HTML is available, strip tags
-    if (!body && payload.html) {
-      body = stripHtmlTags(payload.html);
-    }
-
     // -----------------------------------------------------------
-    // Check inbound email enabled
+    // Check inbound mode (webhook/imap deliver mail; off discards)
     // -----------------------------------------------------------
     const { data: enabledSetting } = await supabase
       .from('app_settings')
       .select('value')
-      .eq('key', 'inbound_email_enabled')
+      .eq('key', 'inbound_email_mode')
       .single();
 
-    if (!enabledSetting || enabledSetting.value !== 'true') {
+    if (!enabledSetting || (enabledSetting.value !== 'webhook' && enabledSetting.value !== 'imap')) {
       return { success: true }; // Discard silently
     }
 
     // -----------------------------------------------------------
-    // Idempotency check via Message-ID
+    // Idempotency: claim the Message-ID. The primary key makes a second
+    // delivery of the same message (a retry, or a concurrent copy) stop here.
     // -----------------------------------------------------------
-    if (payload.messageId) {
-      const { count } = await supabase
-        .from('auto_reply_log')
-        .select('id', { count: 'exact', head: true })
-        .eq('recipient_email', `msgid:${payload.messageId}`);
+    if (messageId) {
+      const { error: claimError } = await supabase
+        .from('inbound_email_messages')
+        .insert({ message_id: messageId });
 
-      if (count && count > 0) {
-        return { success: true }; // Already processed
+      if (claimError) {
+        if (claimError.code === '23505') return { success: true }; // Already processed
+        throw claimError;
       }
-
-      // Log the message ID to prevent reprocessing
-      await supabase.from('auto_reply_log').insert({
-        recipient_email: `msgid:${payload.messageId}`,
-        reply_type: 'unknown_sender', // Reuse the type; this is just for idempotency
-      });
+      claimed = true;
     }
 
-    // -----------------------------------------------------------
-    // Step 1: Identify sender
-    // -----------------------------------------------------------
-    const { data: senderProfile } = await supabase
-      .from('profiles')
-      .select('id, role, is_blocked, display_name, email')
-      .ilike('email', senderEmail)
-      .single();
-
-    if (!senderProfile) {
-      // Unknown sender
-      const appUrl = runtimeConfig().appUrl;
-      await sendAutoReply(
-        senderEmail,
-        'auto_reply_unknown_sender',
-        { registrationUrl: `${appUrl}/auth/signup` },
-        'unknown_sender',
-      );
-      return { success: true };
-    }
-
-    // -----------------------------------------------------------
-    // Step 2: Check blocked status
-    // -----------------------------------------------------------
-    if (senderProfile.is_blocked) {
-      await sendAutoReply(
-        senderEmail,
-        'auto_reply_blocked_user',
-        {},
-        'blocked_user',
-      );
-      return { success: true };
-    }
-
-    // -----------------------------------------------------------
-    // Step 3: Strip email signature
-    // -----------------------------------------------------------
-    const strippedBody = stripEmailSignature(body);
-
-    // If result is empty AND original was also empty → discard
-    if (!strippedBody.trim() && !body.trim()) {
-      return { success: true };
-    }
-
-    const isAgent = senderProfile.role === 'agent' || senderProfile.role === 'admin';
-
-    // -----------------------------------------------------------
-    // Step 4: Determine if reply or new ticket
-    // -----------------------------------------------------------
-    const ticketId = extractTicketIdFromSubject(subject);
-
-    if (ticketId !== null) {
-      // -----------------------------------------------------------
-      // Step 5: Process as reply
-      // -----------------------------------------------------------
-      return await processAsReply(
-        supabase,
-        ticketId,
-        senderProfile,
-        isAgent,
-        strippedBody,
-        payload.attachments ?? [],
-      );
-    } else {
-      // -----------------------------------------------------------
-      // Step 6: Process as new ticket
-      // -----------------------------------------------------------
-      return await processAsNewTicket(
-        supabase,
-        senderProfile,
-        isAgent,
-        subject,
-        strippedBody,
-        payload.attachments ?? [],
-      );
-    }
+    const result = await handleInboundEmail(supabase, payload);
+    if (!result.success) await releaseMessageId(supabase, messageId, claimed);
+    return result;
   } catch (err) {
     console.error('[inbound-email] Processing error:', err);
+    await releaseMessageId(supabase, messageId, claimed);
     return { success: false, error: 'Internal processing error' };
   }
+}
+
+/** Forget a claimed Message-ID, so that the provider's retry is processed. */
+async function releaseMessageId(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  messageId: string | null,
+  claimed: boolean,
+): Promise<void> {
+  if (!messageId || !claimed) return;
+  const { error } = await supabase
+    .from('inbound_email_messages')
+    .delete()
+    .eq('message_id', messageId);
+  if (error) console.error('[inbound-email] Failed to release Message-ID:', messageId, error);
+}
+
+async function handleInboundEmail(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  payload: InboundEmailPayload,
+): Promise<{ success: boolean; error?: string }> {
+  // Mail AnswerDesk already turned into a ticket (its Message-ID was imported) is not
+  // processed again: at the takeover the mailbox may still hold it.
+  if (await isAlreadyImported(supabase, payload.messageId)) {
+    console.info('[inbound-email] Message already imported from AnswerDesk; not processed again');
+    return { success: true };
+  }
+
+  const senderEmail = payload.from.toLowerCase().trim();
+  const subject = payload.subject?.trim() ?? '(no subject)';
+  let body = payload.text ?? '';
+
+  // If only HTML is available, strip tags
+  if (!body && payload.html) {
+    body = stripHtmlTags(payload.html);
+  }
+
+  // -----------------------------------------------------------
+  // Step 1: Identify sender
+  // -----------------------------------------------------------
+  const { data: senderProfile } = await supabase
+    .from('profiles')
+    .select('id, role, is_blocked, display_name, email')
+    .ilike('email', senderEmail)
+    .single();
+
+  if (!senderProfile) {
+    // Unknown sender
+    const appUrl = runtimeConfig().appUrl;
+    await sendAutoReply(
+      senderEmail,
+      'auto_reply_unknown_sender',
+      { registrationUrl: `${appUrl}/auth/signup` },
+      'unknown_sender',
+    );
+    return { success: true };
+  }
+
+  // -----------------------------------------------------------
+  // Step 2: Check blocked status
+  // -----------------------------------------------------------
+  if (senderProfile.is_blocked) {
+    await sendAutoReply(
+      senderEmail,
+      'auto_reply_blocked_user',
+      {},
+      'blocked_user',
+    );
+    return { success: true };
+  }
+
+  // -----------------------------------------------------------
+  // Step 3: Strip email signature
+  // -----------------------------------------------------------
+  const strippedBody = stripEmailSignature(body);
+
+  // If result is empty AND original was also empty → discard
+  if (!strippedBody.trim() && !body.trim()) {
+    return { success: true };
+  }
+
+  // Incoming mail never gives agent rights (owner decision 2026-12-23): a sender address can
+  // be forged, so mail from an agent's or admin's address is handled like a customer's, and it
+  // may reply only on a ticket that person opened (a post there would show the agent's name to
+  // customers). Agents answer customers in the helpdesk.
+  const isStaff = senderProfile.role === 'agent' || senderProfile.role === 'admin';
+
+  // -----------------------------------------------------------
+  // Step 4: Determine if reply or new ticket
+  // -----------------------------------------------------------
+  let ticketId = extractTicketIdFromSubject(subject);
+  if (ticketId === null) {
+    const headerTicketId = await findTicketIdByHeaders(supabase, payload);
+    if (headerTicketId !== null) {
+      const { data: existing, error } = await supabase
+        .from('tickets')
+        .select('id')
+        .eq('id', headerTicketId)
+        .maybeSingle();
+      if (error) throw new Error(`Ticket lookup failed: ${error.message}`);
+      if (existing) ticketId = headerTicketId; // a deleted ticket becomes a new one
+    }
+  }
+
+  if (ticketId !== null) {
+    // -----------------------------------------------------------
+    // Step 5: Process as reply
+    // -----------------------------------------------------------
+    const reply = await processAsReply(
+      supabase,
+      ticketId,
+      senderProfile,
+      isStaff,
+      strippedBody,
+      payload.attachments ?? [],
+    );
+    if (reply !== 'no_access') return reply;
+    // Where staff may not reply (any ticket they did not open) their mail opens a new
+    // ticket, so it is not lost; a customer's mail is discarded.
+    if (!isStaff) return { success: true };
+    return await processAsNewTicket(
+      supabase,
+      senderProfile,
+      subject,
+      strippedBody,
+      payload.attachments ?? [],
+    );
+  } else {
+    // -----------------------------------------------------------
+    // Step 6: Process as new ticket
+    // -----------------------------------------------------------
+    return await processAsNewTicket(
+      supabase,
+      senderProfile,
+      subject,
+      strippedBody,
+      payload.attachments ?? [],
+    );
+  }
+}
+
+// ============================================================
+// Threading by mail headers (In-Reply-To / References)
+// ============================================================
+
+/** At most this many References are looked up (the newest ones), besides In-Reply-To. */
+const MAX_REFERENCES = 20;
+
+/**
+ * Normalised ids to look up: In-Reply-To first, then the last MAX_REFERENCES References
+ * newest first; de-duplicated, empty ones dropped. Ids with `"`, `,` or `\` are dropped
+ * too: PostgREST's in() filter cannot carry them safely, and real Message-IDs lack them.
+ */
+function headerIds(payload: InboundEmailPayload): string[] {
+  const raw = [
+    ...(payload.inReplyTo ? [payload.inReplyTo] : []),
+    ...[...(payload.references ?? [])].slice(-MAX_REFERENCES).reverse(),
+  ];
+  const ids: string[] = [];
+  for (const r of raw) {
+    if (typeof r !== 'string') continue;
+    const id = normalizeMessageId(r);
+    if (!id || /[",\\]/.test(id) || ids.includes(id)) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** True when the mail's own Message-ID was imported from AnswerDesk (it already is a ticket post). */
+async function isAlreadyImported(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  messageId: string | undefined,
+): Promise<boolean> {
+  const id = messageId ? normalizeMessageId(messageId) : '';
+  if (!id) return false;
+  const { data, error } = await supabase
+    .from('ticket_email_references')
+    .select('ticket_id')
+    .eq('message_id', id)
+    .maybeSingle();
+  if (error) throw new Error(`Message-ID lookup failed: ${error.message}`);
+  return !!data;
+}
+
+/**
+ * Ticket id for a mail whose subject has no `[Ticket #N]`: first our own
+ * Message-ID pattern (same domain as the sender address), then imported ids
+ * in `ticket_email_references`. In-Reply-To wins, then References last to first.
+ * Database errors throw, so the message is retried rather than opening a duplicate ticket.
+ */
+async function findTicketIdByHeaders(
+  supabase: ReturnType<typeof createServiceRoleClient>,
+  payload: InboundEmailPayload,
+): Promise<number | null> {
+  const ids = headerIds(payload);
+  if (ids.length === 0) return null;
+
+  const { data: config, error: configError } = await supabase
+    .from('email_config')
+    .select('sender_email')
+    .limit(1)
+    .maybeSingle();
+  if (configError) throw new Error(`email_config read failed: ${configError.message}`);
+  const domain = config?.sender_email?.split('@').pop()?.trim().toLowerCase();
+  if (domain) {
+    for (const id of ids) {
+      const m = TICKET_MESSAGE_ID_RE.exec(id);
+      if (m && m[2].toLowerCase() === domain) return parseInt(m[1], 10);
+    }
+  }
+
+  const { data: rows, error } = await supabase
+    .from('ticket_email_references')
+    .select('message_id, ticket_id')
+    .in('message_id', ids);
+  if (error) throw new Error(`Message-ID reference lookup failed: ${error.message}`);
+  if (rows && rows.length > 0) {
+    for (const id of ids) {
+      const hit = rows.find((r: { message_id: string }) => r.message_id === id);
+      if (hit) return Number(hit.ticket_id);
+    }
+  }
+  return null;
 }
 
 // ============================================================
@@ -400,10 +547,10 @@ async function processAsReply(
   supabase: ReturnType<typeof createServiceRoleClient>,
   ticketId: number,
   sender: { id: string; role: string; is_blocked: boolean; display_name: string | null; email: string | null },
-  isAgent: boolean,
+  creatorOnly: boolean,
   body: string,
   attachments: InboundAttachment[],
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string } | 'no_access'> {
   // Fetch the ticket
   const { data: ticket } = await supabase
     .from('tickets')
@@ -415,10 +562,12 @@ async function processAsReply(
     return { success: true }; // Discard silently
   }
 
-  // Check if sender has permission (creator, assigned agent, follower, or teammate)
+  // Check if sender has permission: the creator; for customers also a follower, a teammate,
+  // or anyone on a public ticket. Staff mail (creatorOnly) may reply only as the creator.
   const isCreator = ticket.creator_id === sender.id;
 
-  if (!isCreator && !isAgent) {
+  if (!isCreator && creatorOnly) return 'no_access';
+  if (!isCreator) {
     // Check if user is a follower
     const { count: followerCount } = await supabase
       .from('ticket_followers')
@@ -454,14 +603,14 @@ async function processAsReply(
           .single();
 
         if (ticketAccess?.is_private) {
-          return { success: true }; // No access, discard silently
+          return 'no_access'; // the caller discards it, or opens a new ticket for staff
         }
       }
     }
   }
 
-  // Check duplicate restriction for non-agents
-  if (!isAgent && ticket.duplicate_of_id) {
+  // Check duplicate restriction
+  if (ticket.duplicate_of_id) {
     await sendAutoReply(
       sender.email ?? '',
       'auto_reply_duplicate_ticket',
@@ -497,9 +646,9 @@ async function processAsReply(
       .eq('id', post.id);
   }
 
-  // Auto-transition status for non-agents
+  // Auto-transition status
   let autoReopened = false;
-  if (!isAgent && (ticket.status === 'closed' || ticket.status === 'pending')) {
+  if ((ticket.status === 'closed' || ticket.status === 'pending')) {
     const { error: statusError } = await supabase
       .from('tickets')
       .update({ status: 'open' })
@@ -528,35 +677,17 @@ async function processAsReply(
   // Notifications
   const placeholders = { authorName: sender.display_name ?? sender.email ?? '' };
 
-  if (isAgent) {
-    notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id, sender.id)
+  notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id)
+    .catch((err) => console.error('[notify]', err));
+
+  if (ticket.assigned_agent_id && ticket.assigned_agent_id !== sender.id) {
+    notifyAgent(ticket.assigned_agent_id, 'user_reply_to_agent', ticket.id, placeholders)
       .catch((err) => console.error('[notify]', err));
+  }
 
-    // Check if this is the first agent reply — stop first response timer
-    const { count: agentReplyCount } = await supabase
-      .from('posts')
-      .select('id', { count: 'exact', head: true })
-      .eq('ticket_id', ticket.id)
-      .eq('post_type', 'post')
-      .eq('is_original', false)
-      .neq('author_id', ticket.creator_id);
-
-    if (agentReplyCount !== null && agentReplyCount <= 1) {
-      stopFirstResponseTimer(ticket.id).catch((err) => console.error('[sla]', err));
-    }
-  } else {
-    notifyTicketRecipients(ticket.id, 'new_post', placeholders, sender.id)
+  if (autoReopened) {
+    notifyTicketRecipients(ticket.id, 'auto_reopen', placeholders, sender.id)
       .catch((err) => console.error('[notify]', err));
-
-    if (ticket.assigned_agent_id && ticket.assigned_agent_id !== sender.id) {
-      notifyAgent(ticket.assigned_agent_id, 'user_reply_to_agent', ticket.id, placeholders)
-        .catch((err) => console.error('[notify]', err));
-    }
-
-    if (autoReopened) {
-      notifyTicketRecipients(ticket.id, 'auto_reopen', placeholders, sender.id)
-        .catch((err) => console.error('[notify]', err));
-    }
   }
 
   return { success: true };
@@ -569,38 +700,35 @@ async function processAsReply(
 async function processAsNewTicket(
   supabase: ReturnType<typeof createServiceRoleClient>,
   sender: { id: string; role: string; is_blocked: boolean; display_name: string | null; email: string | null },
-  isAgent: boolean,
   subject: string,
   body: string,
   attachments: InboundAttachment[],
 ): Promise<{ success: boolean; error?: string }> {
-  // Rate limit check (agents exempt)
-  if (!isAgent) {
-    const { data: rateLimitSetting } = await supabase
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'ticket_creation_rate_limit')
-      .single();
+  // Rate limit check
+  const { data: rateLimitSetting } = await supabase
+    .from('app_settings')
+    .select('value')
+    .eq('key', 'ticket_creation_rate_limit')
+    .single();
 
-    const rateLimit = rateLimitSetting ? parseInt(rateLimitSetting.value, 10) : 10;
+  const rateLimit = rateLimitSetting ? parseInt(rateLimitSetting.value, 10) : 10;
 
-    if (rateLimit > 0) {
-      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-      const { count } = await supabase
-        .from('tickets')
-        .select('id', { count: 'exact', head: true })
-        .eq('creator_id', sender.id)
-        .gte('created_at', since);
+  if (rateLimit > 0) {
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { count } = await supabase
+      .from('tickets')
+      .select('id', { count: 'exact', head: true })
+      .eq('creator_id', sender.id)
+      .gte('created_at', since);
 
-      if (count !== null && count >= rateLimit) {
-        await sendAutoReply(
-          sender.email ?? '',
-          'auto_reply_rate_limit',
-          {},
-          'rate_limit',
-        );
-        return { success: true };
-      }
+    if (count !== null && count >= rateLimit) {
+      await sendAutoReply(
+        sender.email ?? '',
+        'auto_reply_rate_limit',
+        {},
+        'rate_limit',
+      );
+      return { success: true };
     }
   }
 
@@ -711,9 +839,7 @@ async function processAsNewTicket(
 
   // Spam screening (#28); a ticket closed as spam gets no SLA timer and no
   // notifications.
-  const spam = isAgent
-    ? { closedAsSpam: false }
-    : await screenNewTicket(ticket.id, sender.id, { email: sender.email ?? '', title, body });
+  const spam = await screenNewTicket(ticket.id, sender.id, { email: sender.email ?? '', title, body });
   if (spam.closedAsSpam) return { success: true };
 
   // Initialize SLA timer

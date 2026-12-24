@@ -17,7 +17,7 @@ A full-featured customer-support ticket system built with **Next.js 16**, **Supa
 ### Agent Dashboard
 - Filterable/sortable paginated ticket list with saved views
 - Agent actions: assign, change status, priority, type, category, privacy
-- Mark as duplicate, merge tickets, bulk operations (close, assign, tag, delete)
+- Mark as duplicate, clone tickets, bulk operations (close, assign, tag, delete)
 - Personal stats panel (assigned, resolved, response time, CSAT, SLA)
 - Real-time updates via Supabase Realtime
 
@@ -67,15 +67,23 @@ A full-featured customer-support ticket system built with **Next.js 16**, **Supa
 - Role management (User / Agent / Admin) with last-admin guard
 - Team management (create, rename, assign members)
 - Ticket types, categories, tags, custom fields CRUD
-- Email/SMTP configuration and notification templates
+- Email (Admin › Email): outgoing SMTP and incoming mail on one page; notification templates
 - SLA policies, CSAT settings, file upload settings
 - Subscription tiers with capability and limit overrides
 - Authentication modes (built-in, social OAuth, external SSO)
 - Logo/URL configuration, error page templates
 - Audit log
 
-### Inbound Email
-- Create tickets and replies via email
+### Incoming Email
+- Set on **Admin › Email** → *Incoming mail*: **Off**, **From a mailbox (IMAP)** or **Webhook**
+- IMAP: the helpdesk reads a support mailbox itself (check every 30–3600 s, or instantly over
+  IMAP IDLE), files processed and skipped mail into folders, and offers *Test connection* and
+  *Check now*. Requires the `scheduler` container to run (see `deploy/README.md`)
+- Webhook (optional): for a provider's inbound-mail service, `POST /api/inbound-email` with
+  `Authorization: Bearer <INBOUND_EMAIL_WEBHOOK_SECRET>`
+- Create tickets and replies via email. Mail is always handled with customer rights, including
+  mail from staff addresses. Mail from a staff address can only reply to tickets that person
+  opened; anything else becomes a new ticket. Agents answer customers in the helpdesk
 - Attachment handling and signature stripping
 - Unknown sender auto-replies with rate limiting
 - Blocked user and duplicate ticket rejection

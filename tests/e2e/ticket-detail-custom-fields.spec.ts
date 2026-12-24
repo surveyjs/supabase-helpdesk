@@ -363,10 +363,7 @@ test.describe('Boolean custom field rendering', () => {
     )).toBe(true);
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    const typeSelect = page.getByLabel('Type');
-    await expect(typeSelect.locator('option').filter({ hasText: 'Issue' })).toBeAttached({ timeout: 10000 });
     await page.getByLabel('Title').fill(BOOL_TICKET_TITLE);
-    await typeSelect.selectOption({ label: 'Issue' });
     const editor = page.getByTestId('markdown-editor').first();
     await editor.locator('textarea[name="textarea"]').fill('Body for boolean custom field test.');
     await expect(editor.locator('textarea[name="body"]')).toHaveValue(

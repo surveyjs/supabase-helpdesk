@@ -20,7 +20,9 @@ export function EditableTitle({
   if (!canEdit || !editing) {
     return (
       <div className="group flex items-center gap-1">
-        <h1 className="text-xl font-semibold text-gray-900">{title}</h1>
+        <h1 className="text-xl font-semibold text-gray-900">
+          <span data-testid="ticket-number">#{ticketId}</span>{' '}{title}
+        </h1>
         {canEdit && (
           <button
             type="button"

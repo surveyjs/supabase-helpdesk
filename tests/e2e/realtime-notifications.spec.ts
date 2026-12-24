@@ -239,7 +239,7 @@ test.describe('Agent Dashboard Realtime', () => {
   test('agent dashboard page loads with realtime component', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
-    await expect(page.getByRole('link', { name: 'Agent Dashboard' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
   });
 });
 

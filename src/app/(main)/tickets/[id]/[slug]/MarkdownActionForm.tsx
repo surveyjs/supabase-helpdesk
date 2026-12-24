@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useRef, type ReactNode } from 'react';
+import { useActionState, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TicketActionState } from '@/lib/actions/tickets';
 import { MarkdownEditor } from '@/components/features/tickets/MarkdownEditor';
 import { uploadInlineImageFromEditor } from '@/components/features/tickets/inlineImageUpload';
@@ -61,6 +61,19 @@ export function MarkdownActionForm({
 }: MarkdownActionFormProps) {
   const [state, formAction, pending] = useActionState(action, initialState);
 
+  // Each submit returns a new state object. After a successful one, remount
+  // the editor so it starts empty: React's form reset doesn't reach the
+  // editor's own state, and forms that stay open after submitting (the
+  // internal note form) kept the posted text (#147).
+  const [editorKey, setEditorKey] = useState(0);
+  const [handledState, setHandledState] = useState(state);
+  if (state !== handledState) {
+    setHandledState(state);
+    const failed = Boolean(state.error)
+      || Boolean(state.fieldErrors && Object.keys(state.fieldErrors).length > 0);
+    if (!failed) setEditorKey((key) => key + 1);
+  }
+
   // After a successful submission (pending false, no error/fieldErrors after a
   // submit-in-flight), collapse the composer back to its trigger.
   const wasPendingRef = useRef(false);
@@ -88,6 +101,7 @@ export function MarkdownActionForm({
         </div>
       )}
       <MarkdownEditor
+        key={editorKey}
         name="body"
         required
         maxLength={50000}

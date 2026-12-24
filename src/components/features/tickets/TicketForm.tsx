@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useState, useEffect, useRef } from 'react';
+import { startTransition, useActionState, useState, useEffect, useRef, type FormEvent } from 'react';
 import { createTicket, type TicketActionState } from '@/lib/actions/tickets';
 import { getSuggestedArticles } from '@/lib/actions/kb';
 import { autoCategorizeTicket, detectDuplicateTickets, type AutoCategorizeResult, type DuplicateTicket } from '@/lib/actions/ai';
@@ -13,7 +13,7 @@ import Link from 'next/link';
 const initialState: TicketActionState = {};
 
 type TicketType = { id: string; name: string; is_default: boolean };
-type Category = { id: string; name: string };
+type Category = { id: string; name: string; is_private?: boolean };
 type CustomField = {
   id: string;
   name: string;
@@ -51,6 +51,7 @@ export function TicketForm({
   sourceArticleId,
   aiAutoCategEnabled,
   aiDuplicateEnabled,
+  showTypeField = true,
 }: {
   ticketTypes: TicketType[];
   categories: Category[];
@@ -76,6 +77,8 @@ export function TicketForm({
   sourceArticleId?: number | null;
   aiAutoCategEnabled?: boolean;
   aiDuplicateEnabled?: boolean;
+  /** Agents pick the ticket type; customers get the default one (#145). */
+  showTypeField?: boolean;
 }) {
   const [state, formAction, pending] = useActionState(createTicket, initialState);
   const [suggestions, setSuggestions] = useState<SuggestedArticle[]>([]);
@@ -93,6 +96,12 @@ export function TicketForm({
   const [aiCategorizePending, setAiCategorizePending] = useState(false);
   const [aiCategorized, setAiCategorized] = useState(false);
   const [userModifiedFields, setUserModifiedFields] = useState<Set<string>>(new Set());
+
+  // Tickets in a private category are always private (#142): the Private box
+  // is checked and locked while such a category is selected.
+  const [categoryId, setCategoryId] = useState(initialCategory ?? '');
+  const [privateChoice, setPrivateChoice] = useState(initialPrivate ?? defaultPrivate);
+  const privateCategory = categories.find((c) => c.id === categoryId && c.is_private);
 
   // AI duplicate detection state
   const [duplicateTickets, setDuplicateTickets] = useState<DuplicateTicket[]>([]);
@@ -201,7 +210,10 @@ export function TicketForm({
     }
     if (result.suggestedCategoryId && !userModifiedFields.has('category_id')) {
       const catEl = document.getElementById('category_id') as HTMLSelectElement | null;
-      if (catEl) catEl.value = result.suggestedCategoryId;
+      if (catEl) {
+        catEl.value = result.suggestedCategoryId;
+        setCategoryId(catEl.value);
+      }
     }
   }
 
@@ -230,6 +242,34 @@ export function TicketForm({
   function markFieldModified(fieldName: string) {
     setUserModifiedFields((prev) => new Set(prev).add(fieldName));
   }
+
+  const categoryField = categories.length > 0 ? (
+    <div>
+      <label htmlFor="category_id" className="block text-sm font-medium text-gray-700 mb-1">
+        Category
+        {aiSuggestions.suggestedCategoryId && !userModifiedFields.has('category_id') && (
+          <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-category">AI suggested</span>
+        )}
+      </label>
+      <select
+        id="category_id"
+        name="category_id"
+        defaultValue={initialCategory ?? ''}
+        onChange={(e) => {
+          markFieldModified('category_id');
+          setCategoryId(e.target.value);
+        }}
+        className="block w-full form-select"
+      >
+        <option value="">None</option>
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  ) : null;
 
   useEffect(() => {
     return () => {
@@ -262,12 +302,23 @@ export function TicketForm({
     }
   }, [pending, state]);
 
+  // React resets a form after an action passed as `<form action>` finishes,
+  // even when the server returns validation errors, so the user would lose
+  // the title, selects and custom fields they entered (#143). Dispatching
+  // the action from onSubmit skips that reset; a successful create redirects
+  // away anyway. `action` stays on the form for submits before hydration.
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    submittingRef.current = true;
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const formData = new FormData(e.currentTarget, submitter);
+    startTransition(() => formAction(formData));
+  }
+
   return (
     <form
       action={formAction}
-      onSubmit={() => {
-        submittingRef.current = true;
-      }}
+      onSubmit={handleSubmit}
       onChange={() => {
         dirtyRef.current = true;
       }}
@@ -289,6 +340,14 @@ export function TicketForm({
           className="p-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm"
         >
           {state.error}
+        </div>
+      )}
+      {!showTypeField && state.fieldErrors?.type_id && (
+        <div
+          role="alert"
+          className="p-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm"
+        >
+          {state.fieldErrors.type_id}
         </div>
       )}
 
@@ -356,31 +415,39 @@ export function TicketForm({
         )}
       </div>
 
+      {!showTypeField && (
+        // Customers don't pick a type (#145): the default type, or the one
+        // AI auto-categorization suggests (applyAiSuggestions sets it by id).
+        <input type="hidden" id="type_id" name="type_id" defaultValue={defaultType} />
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="type_id" className="block text-sm font-medium text-gray-700 mb-1">
-            Type
-            {aiSuggestions.suggestedTypeId && !userModifiedFields.has('type_id') && (
-              <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-type">AI suggested</span>
+        {showTypeField && (
+          <div>
+            <label htmlFor="type_id" className="block text-sm font-medium text-gray-700 mb-1">
+              Type
+              {aiSuggestions.suggestedTypeId && !userModifiedFields.has('type_id') && (
+                <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-type">AI suggested</span>
+              )}
+            </label>
+            <select
+              id="type_id"
+              name="type_id"
+              defaultValue={defaultType}
+              onChange={() => markFieldModified('type_id')}
+              className="block w-full form-select"
+            >
+              {ticketTypes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            {state.fieldErrors?.type_id && (
+              <p className="mt-1 text-sm text-red-600">{state.fieldErrors.type_id}</p>
             )}
-          </label>
-          <select
-            id="type_id"
-            name="type_id"
-            defaultValue={defaultType}
-            onChange={() => markFieldModified('type_id')}
-            className="block w-full form-select"
-          >
-            {ticketTypes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          {state.fieldErrors?.type_id && (
-            <p className="mt-1 text-sm text-red-600">{state.fieldErrors.type_id}</p>
-          )}
-        </div>
+          </div>
+        )}
 
         <div>
           <label htmlFor="urgency" className="block text-sm font-medium text-gray-700 mb-1">
@@ -405,32 +472,12 @@ export function TicketForm({
             <p className="mt-1 text-sm text-red-600">{state.fieldErrors.urgency}</p>
           )}
         </div>
+
+        {/* Without Type, Category takes its place next to Urgency. */}
+        {!showTypeField && categoryField}
       </div>
 
-      {categories.length > 0 && (
-        <div>
-          <label htmlFor="category_id" className="block text-sm font-medium text-gray-700 mb-1">
-            Category
-            {aiSuggestions.suggestedCategoryId && !userModifiedFields.has('category_id') && (
-              <span className="ml-2 text-xs text-purple-600" data-testid="ai-suggested-category">AI suggested</span>
-            )}
-          </label>
-          <select
-            id="category_id"
-            name="category_id"
-            defaultValue={initialCategory ?? ''}
-            onChange={() => markFieldModified('category_id')}
-            className="block w-full form-select"
-          >
-            <option value="">None</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {showTypeField && categoryField}
 
       <div>
         <label htmlFor="body_md" className="block text-sm font-medium text-gray-700 mb-1">
@@ -557,17 +604,39 @@ export function TicketForm({
       )}
 
       {showPrivacyControl && (
-        <div className="flex items-center gap-2">
+        <div className="group grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
           <input
             id="is_private"
             name="is_private"
             type="checkbox"
-            defaultChecked={initialPrivate ?? defaultPrivate}
+            checked={privateCategory ? true : privateChoice}
+            disabled={!!privateCategory}
+            onChange={(e) => setPrivateChoice(e.target.checked)}
             className="form-checkbox"
+            aria-describedby="ticket-privacy-help"
           />
-          <label htmlFor="is_private" className="text-sm text-gray-700">
-            Private ticket (only visible to you, your teammates, and agents)
+          {/* A disabled box is not submitted. */}
+          {privateCategory && <input type="hidden" name="is_private" value="on" />}
+          <label htmlFor="is_private" className="text-sm font-medium text-gray-700">
+            Private ticket
           </label>
+          <p id="ticket-privacy-help" className="col-start-2 text-sm text-gray-600">
+            {privateCategory ? (
+              <span data-testid="private-category-note">
+                Tickets in the {privateCategory.name} category are always private. Only you, your
+                teammates, and support agents can see this ticket.
+              </span>
+            ) : (
+              <>
+                <span className="hidden group-has-checked:inline">
+                  Only you, your teammates, and support agents can see this ticket.
+                </span>
+                <span className="group-has-checked:hidden">
+                  This ticket will appear in Public Tickets.
+                </span>
+              </>
+            )}
+          </p>
         </div>
       )}
 

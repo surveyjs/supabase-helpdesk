@@ -19,14 +19,14 @@ export function toBrowserUrl(url: string): string {
   return browserSupabaseUrl + url.slice(serverSupabaseUrl.length);
 }
 
-/**
- * JavaScript that defines window.__HELPDESK_CONFIG__ for the browser bundle.
- * Used both inline by the root layout and by GET /runtime-config.js.
- */
-export function runtimeConfigScript(): string {
+export function browserRuntimeConfig() {
   const { browserSupabaseUrl, anonKey, authCookieName } = runtimeConfig();
-  const json = JSON.stringify({ supabaseUrl: browserSupabaseUrl, supabaseAnonKey: anonKey, authCookieName })
-    .replace(/</g, '\\u003c');
+  return { supabaseUrl: browserSupabaseUrl, supabaseAnonKey: anonKey, authCookieName };
+}
+
+/** JavaScript served by GET /runtime-config.js. */
+export function runtimeConfigScript(): string {
+  const json = JSON.stringify(browserRuntimeConfig()).replace(/</g, '\\u003c');
   return `window.__HELPDESK_CONFIG__=${json};`;
 }
 

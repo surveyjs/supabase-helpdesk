@@ -41,7 +41,7 @@ describe('GET /auth/callback', () => {
   it.each([
     ['agent', '/agent'],
     ['admin', '/agent'],
-    ['customer', '/'],
+    ['customer', '/tickets'],
   ])('sends a %s landing on / to %s', async (role, expected) => {
     profileRole = role;
     exchangeCodeForSession.mockResolvedValue({
@@ -50,6 +50,23 @@ describe('GET /auth/callback', () => {
     });
 
     const res = await GET(request('?code=abc'));
+
+    expect(res.headers.get('location')).toBe(expected);
+  });
+
+  it.each([
+    ['/tickets/61/cant-change-password', '/tickets/61/cant-change-password'],
+    ['/tickets/61/redirect', '/tickets/61/redirect'],
+    ['/reset-password', '/reset-password'],
+    ['https://outside.example/tickets/61/redirect', '/tickets'],
+  ])('returns from OAuth to the validated destination %s', async (next, expected) => {
+    profileRole = 'customer';
+    exchangeCodeForSession.mockResolvedValue({
+      data: { user: { id: 'u1', app_metadata: { provider: 'email' }, user_metadata: {} } },
+      error: null,
+    });
+
+    const res = await GET(request('?code=abc&next=' + encodeURIComponent(next)));
 
     expect(res.headers.get('location')).toBe(expected);
   });

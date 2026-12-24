@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
+import { TicketConfirmationDialog } from '@/components/features/tickets/TicketConfirmationDialog';
 import { useBulkSelect } from './BulkSelectProvider';
 import {
   bulkChangeStatus,
@@ -36,10 +37,13 @@ export function BulkActionToolbar({
   const { selectedIds, clearSelection } = useBulkSelect();
   const [isPending, startTransition] = useTransition();
   const [activeAction, setActiveAction] = useState<string | null>(null);
+  const closeDialogRef = useRef<HTMLDialogElement>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
   const count = selectedIds.size;
   if (count === 0) return null;
 
+  const ticketLabel = count === 1 ? 'ticket' : 'tickets';
   const ticketIdsJson = JSON.stringify(Array.from(selectedIds));
 
   function handleAction(action: (formData: FormData) => Promise<void>, formData: FormData) {
@@ -59,27 +63,37 @@ export function BulkActionToolbar({
         {count} ticket{count !== 1 ? 's' : ''} selected
       </span>
 
-      {/* Close */}
-      <form
-        action={(fd) => {
+      <button
+        type="button"
+        disabled={isPending}
+        className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+        data-testid="bulk-close-btn"
+        aria-haspopup="dialog"
+        onClick={() => closeDialogRef.current?.showModal()}
+      >
+        Close
+      </button>
+      <TicketConfirmationDialog
+        dialogRef={closeDialogRef}
+        title={`Close ${count} ${ticketLabel}?`}
+        confirmLabel={`Close ${ticketLabel}`}
+        description={count === 1 ? 'The selected ticket will be marked as Closed.' : 'The selected tickets will be marked as Closed.'}
+        isPending={isPending}
+        onConfirm={(fd) => {
           fd.append('ticket_ids', ticketIdsJson);
           fd.append('new_status', 'closed');
           handleAction(bulkChangeStatus, fd);
         }}
-      >
-        <button
-          type="submit"
-          disabled={isPending}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
-          data-testid="bulk-close-btn"
-        >
-          Close
-        </button>
-      </form>
+      />
 
       {/* Change Status */}
       {activeAction === 'status' ? (
         <form
+          onSubmit={(event) => {
+            if (new FormData(event.currentTarget).get('new_status') !== 'closed') return;
+            event.preventDefault();
+            closeDialogRef.current?.showModal();
+          }}
           action={(fd) => {
             fd.append('ticket_ids', ticketIdsJson);
             handleAction(bulkChangeStatus, fd);
@@ -114,7 +128,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('status')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-change-status-btn"
         >
           Change Status
@@ -160,7 +174,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('assign')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-assign-btn"
         >
           Assign
@@ -177,7 +191,7 @@ export function BulkActionToolbar({
         <button
           type="submit"
           disabled={isPending}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
           data-testid="bulk-unassign-btn"
         >
           Unassign
@@ -228,7 +242,7 @@ export function BulkActionToolbar({
           <button
             type="button"
             onClick={() => setActiveAction('addTags')}
-            className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+            className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
             data-testid="bulk-add-tags-btn"
           >
             Add Tags
@@ -280,7 +294,7 @@ export function BulkActionToolbar({
           <button
             type="button"
             onClick={() => setActiveAction('removeTags')}
-            className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+            className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
             data-testid="bulk-remove-tags-btn"
           >
             Remove Tags
@@ -326,7 +340,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('severity')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-set-severity-btn"
         >
           Set Severity
@@ -335,49 +349,37 @@ export function BulkActionToolbar({
 
       {/* Delete (admin only) */}
       {isAdmin && (
-        activeAction === 'delete' ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-red-600">Delete {count} ticket(s)?</span>
-            <form
-              action={(fd) => {
-                fd.append('ticket_ids', ticketIdsJson);
-                handleAction(bulkDelete, fd);
-              }}
-            >
-              <button
-                type="submit"
-                disabled={isPending}
-                className="px-2 py-1 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-                data-testid="bulk-delete-confirm-btn"
-              >
-                Confirm Delete
-              </button>
-            </form>
-            <button
-              type="button"
-              onClick={() => setActiveAction(null)}
-              className="text-xs text-gray-500"
-            >
-              Cancel
-            </button>
-          </div>
-        ) : (
+        <>
           <button
             type="button"
-            onClick={() => setActiveAction('delete')}
-            className="px-3 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200"
+            disabled={isPending}
+            aria-haspopup="dialog"
+            onClick={() => deleteDialogRef.current?.showModal()}
+            className="px-3 py-1 text-xs rounded bg-white text-red-700 hover:bg-red-100 disabled:opacity-50"
             data-testid="bulk-delete-btn"
           >
             Delete
           </button>
-        )
+          <TicketConfirmationDialog
+            dialogRef={deleteDialogRef}
+            title={`Delete ${count} ${ticketLabel}?`}
+            confirmLabel={`Delete ${ticketLabel}`}
+            description="This action cannot be undone. Closed tickets and tickets referenced by duplicates or merged tickets will be skipped."
+            isPending={isPending}
+            confirmTestId="bulk-delete-confirm-btn"
+            onConfirm={(fd) => {
+              fd.append('ticket_ids', ticketIdsJson);
+              handleAction(bulkDelete, fd);
+            }}
+          />
+        </>
       )}
 
       {/* Clear selection */}
       <button
         type="button"
         onClick={clearSelection}
-        className="px-3 py-1 text-xs text-gray-500 hover:text-gray-700 ml-auto"
+        className="px-3 py-1 text-xs rounded bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-700 ml-auto"
         data-testid="bulk-clear-selection"
       >
         Clear selection

@@ -4,6 +4,7 @@ import { getUnreadCount } from '@/lib/actions/notifications';
 import { NotificationBell } from '@/components/features/notifications/NotificationBell';
 import { createServerClient } from '@/lib/supabase/server';
 import { getBranding } from '@/lib/branding-server';
+import { isPublicTicketBrowsingEnabled } from '@/lib/tickets/public-browsing';
 import { MobileMenu } from './MobileMenu';
 import { TopNavLinks } from './TopNavLinks';
 import { UserMenu } from './UserMenu';
@@ -30,14 +31,20 @@ export default async function NavBar() {
   // Top-level navigation (desktop bar and mobile menu)
   const navLinks: { href: string; label: string }[] = [];
   // Regular users see "My Tickets" in top nav; agents/admins get it in the user menu instead
-  if (user && !isAgent) navLinks.push({ href: '/tickets', label: 'My Tickets' });
+  if (user && !isAgent) {
+    navLinks.push({ href: '/tickets', label: 'My Tickets' });
+    navLinks.push({ href: '/tickets/public', label: 'Public Tickets' });
+  }
+  // Visitors who aren't signed in browse public tickets when the admin allows it (req 1.5, 16.10).
+  if (!user && await isPublicTicketBrowsingEnabled(supabase)) {
+    navLinks.push({ href: '/tickets/public', label: 'Public Tickets' });
+  }
   if (isAgent) {
-    navLinks.push({ href: '/agent', label: 'Agent Dashboard' });
+    navLinks.push({ href: '/agent', label: 'Dashboard' });
     navLinks.push({ href: '/reports', label: 'Reports' });
-    navLinks.push({ href: '/kb/manage', label: 'Manage Articles' });
+    navLinks.push({ href: '/kb/manage', label: 'Articles' });
   }
   if (kbVisible) navLinks.push({ href: '/help', label: 'Help Center' });
-  if (isAdmin) navLinks.push({ href: '/admin', label: 'Setup' });
 
   // Account links (user dropdown on desktop, bottom of the mobile menu)
   const userMenuLinks: { href: string; label: string }[] = [];
@@ -47,6 +54,7 @@ export default async function NavBar() {
   }
   userMenuLinks.push({ href: '/profile', label: 'Profile' });
   userMenuLinks.push({ href: '/notification-settings', label: 'Notification Settings' });
+  if (isAdmin) userMenuLinks.push({ href: '/admin', label: 'Setup' });
 
   return (
     <nav className="bg-white border-b border-gray-200 px-4 py-3 relative" aria-label="Main navigation">

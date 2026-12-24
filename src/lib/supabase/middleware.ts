@@ -1,6 +1,8 @@
 import { createServerClient } from '@supabase/ssr';
 import { type NextRequest, NextResponse } from 'next/server';
 import { runtimeConfig } from '@/lib/runtime-config';
+import { ticketReturnPath } from '@/lib/auth/ticket-return-path';
+import { isPublicTicketBrowsingEnabled, isPublicTicketPath } from '@/lib/tickets/public-browsing';
 
 const AUTH_ROUTES = ['/login', '/signup', '/forgot-password'];
 
@@ -32,14 +34,17 @@ export async function updateSession(request: NextRequest) {
     }
   );
   const { data: { user } } = await supabase.auth.getUser();
+  const pathname = request.nextUrl.pathname;
 
   // Redirect authenticated users away from auth pages
-  if (user && AUTH_ROUTES.includes(request.nextUrl.pathname)) {
-    return NextResponse.redirect(new URL('/', request.url));
+  if (user && AUTH_ROUTES.includes(pathname)) {
+    const destination = pathname === '/login' ? ticketReturnPath(request.nextUrl.searchParams.get('next')) : undefined;
+    const response = NextResponse.redirect(new URL(destination ?? '/', request.url));
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
   }
 
   // Redirect unauthenticated users away from protected routes
-  const pathname = request.nextUrl.pathname;
   if (!user) {
     const isPublic = PUBLIC_ROUTES.includes(pathname)
       || pathname.startsWith('/_next/')
@@ -48,8 +53,16 @@ export async function updateSession(request: NextRequest) {
     const isProtected = PROTECTED_PREFIXES.some((prefix) => pathname.startsWith(prefix))
       || pathname === '/';
 
-    if (!isPublic && isProtected) {
-      return NextResponse.redirect(new URL('/login', request.url));
+    // Public Tickets and public ticket pages open without a session while the
+    // admin allows it (req 1.5, 16.10). RLS still hides private tickets.
+    const publicTicketPage = isProtected && isPublicTicketPath(pathname)
+      && await isPublicTicketBrowsingEnabled(supabase);
+
+    if (!isPublic && isProtected && !publicTicketPage) {
+      const loginUrl = new URL('/login', request.url);
+      const destination = ticketReturnPath(pathname);
+      if (destination) loginUrl.searchParams.set('next', destination);
+      return NextResponse.redirect(loginUrl);
     }
   }
 

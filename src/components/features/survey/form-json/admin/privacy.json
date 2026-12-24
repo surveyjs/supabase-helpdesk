@@ -21,7 +21,8 @@
         {
           "type": "boolean",
           "name": "allow_public_ticket_browsing",
-          "title": "Allow public access for unauthenticated visitors"
+          "title": "Allow public access for unauthenticated visitors",
+          "description": "Visitors who aren't signed in can browse and read public tickets, including their public replies, comments and files, but can't reply. Search engines can index these pages. Private tickets, private replies and internal notes stay hidden."
         }
       ]
     }

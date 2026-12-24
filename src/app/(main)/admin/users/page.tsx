@@ -4,7 +4,32 @@ import { requireAdmin } from '@/lib/supabase/auth';
 import { blockUser, unblockUser, adminDeleteUser } from '@/lib/actions/admin';
 import { assignTier } from '@/lib/actions/tiers';
 import { RoleBadge } from '@/components/ui/RoleBadge';
+import { RowActions, RowActionSubmit } from '@/components/ui/RowActions';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
+import { DropdownFilterControl } from '@/components/features/survey/DropdownFilterControl';
+import { TicketSearchField } from '@/components/features/tickets/TicketSearchField';
+import { toQuery } from '@/lib/utils/query-string';
+
+const userFilterFields = [
+  {
+    name: 'role',
+    title: 'Role',
+    choices: [
+      { value: 'user', text: 'User' },
+      { value: 'agent', text: 'Agent' },
+      { value: 'admin', text: 'Admin' },
+    ],
+  },
+  {
+    name: 'status',
+    title: 'Status',
+    choices: [
+      { value: 'active', text: 'Active' },
+      { value: 'blocked', text: 'Blocked' },
+      { value: 'deleted', text: 'Deleted' },
+    ],
+  },
+];
 
 export default async function UsersPage({
   searchParams,
@@ -103,6 +128,7 @@ export default async function UsersPage({
   const linkParams: Record<string, string> = {};
   if (roleFilter !== 'all') linkParams.role = roleFilter;
   if (statusFilter !== 'all') linkParams.status = statusFilter;
+  const filters = { ...linkParams };
   if (searchQuery) linkParams.q = searchQuery;
 
   const roleCell = (role: string | null) =>
@@ -156,28 +182,23 @@ export default async function UsersPage({
       </details>
     ) : null;
 
-  const userActions = (user: UserRow, status: string) => {
-    const isAgentOrAdmin = user.role === 'agent' || user.role === 'admin';
+  const userActions = (user: UserRow, status: string, layout: 'card' | 'table') => {
+    const canDelete = user.role !== 'agent' && user.role !== 'admin' && status !== 'deleted';
+    const menuId = `user-actions-${layout}-${user.id}`;
+
     return (
-      <div className="flex gap-3">
+      <RowActions key={status} id={menuId} align="start" label={`Actions for ${user.display_name ?? user.email}`}>
         <form action={user.is_blocked ? unblockUser : blockUser}>
           <input type="hidden" name="user_id" value={user.id} />
-          <button
-            type="submit"
-            className={`text-xs ${user.is_blocked ? 'text-green-600 hover:text-green-800' : 'text-yellow-600 hover:text-yellow-800'}`}
-          >
-            {user.is_blocked ? 'Unblock' : 'Block'}
-          </button>
+          <RowActionSubmit>{user.is_blocked ? 'Unblock' : 'Block'}</RowActionSubmit>
         </form>
-        {!isAgentOrAdmin && status !== 'deleted' && (
+        {canDelete && (
           <form action={adminDeleteUser}>
             <input type="hidden" name="user_id" value={user.id} />
-            <button type="submit" className="text-xs text-red-600 hover:text-red-800">
-              Delete
-            </button>
+            <RowActionSubmit destructive>Delete</RowActionSubmit>
           </form>
         )}
-      </div>
+      </RowActions>
     );
   };
 
@@ -189,62 +210,26 @@ export default async function UsersPage({
 
       {/* Filters */}
       <div className="bg-white rounded-lg border border-gray-200 p-4 mb-6">
-        <form className="flex flex-wrap gap-4 items-end">
-          <div>
-            <label htmlFor="filter-role" className="block text-xs font-medium text-gray-500 mb-1">Role</label>
-            <select
-              id="filter-role"
-              name="role"
-              defaultValue={roleFilter}
-              className="form-select"
-            >
-              <option value="all">All</option>
-              <option value="user">User</option>
-              <option value="agent">Agent</option>
-              <option value="admin">Admin</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="filter-status" className="block text-xs font-medium text-gray-500 mb-1">Status</label>
-            <select
-              id="filter-status"
-              name="status"
-              defaultValue={statusFilter}
-              className="form-select"
-            >
-              <option value="all">All</option>
-              <option value="active">Active</option>
-              <option value="blocked">Blocked</option>
-              <option value="deleted">Deleted</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="filter-search" className="block text-xs font-medium text-gray-500 mb-1">Search</label>
-            <input
-              id="filter-search"
-              name="q"
-              type="text"
-              defaultValue={searchQuery}
-              placeholder="Email or display name…"
-              className="form-input"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="px-4 h-[36px] bg-blue-600 text-white text-sm rounded hover:bg-blue-700"
-            >
-              Filter
-            </button>
-            <Link
-              href="/admin/users"
-              prefetch={false}
-              className="px-4 h-[36px] inline-flex items-center bg-gray-100 text-gray-700 text-sm rounded hover:bg-gray-200"
-            >
-              Reset
-            </Link>
-          </div>
+        <form action="/admin/users" method="get" className="mb-3 flex gap-2">
+          {Object.entries(filters).map(([name, value]) => (
+            <input key={name} type="hidden" name={name} value={value} />
+          ))}
+          <TicketSearchField
+            key={searchQuery}
+            label="Email or display name"
+            search={searchQuery}
+            clearHref={'/admin/users' + toQuery(filters)}
+          />
+          <button type="submit" className="h-[36px] shrink-0 rounded bg-gray-100 px-3 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600">
+            Search
+          </button>
         </form>
+        <DropdownFilterControl
+          fields={userFilterFields}
+          searchParams={linkParams}
+          basePath="/admin/users"
+          label="User filters"
+        />
       </div>
 
       {/* Users: cards below md, table from md up */}
@@ -274,7 +259,7 @@ export default async function UsersPage({
                   <span>{new Date(user.created_at).toLocaleDateString()}</span>
                 </div>
                 {tierChange(user, ' (card)')}
-                {userActions(user, status)}
+                {userActions(user, status, 'card')}
               </div>
             );
           })
@@ -285,6 +270,7 @@ export default async function UsersPage({
         <table className="w-full text-sm">
           <thead className="bg-gray-50 border-b border-gray-200">
             <tr>
+              <th scope="col" className="sticky left-0 z-10 w-px bg-gray-50"><span className="sr-only">Actions</span></th>
               <th className={th}>Display Name</th>
               <th className={th}>Email</th>
               <th className={th}>Role</th>
@@ -292,7 +278,6 @@ export default async function UsersPage({
               {showTier && <th className={th}>Tier</th>}
               <th className={th}>Status</th>
               <th className={th}>Created</th>
-              <th className={th}>Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200">
@@ -305,7 +290,10 @@ export default async function UsersPage({
             ) : rows.map(({ user, team, tierObj }) => {
               const status = getUserStatus(user);
               return (
-                <tr key={user.id} className="hover:bg-gray-50" data-testid={`user-row-${user.id}`}>
+                <tr key={user.id} className="group hover:bg-gray-50" data-testid={`user-row-${user.id}`}>
+                  <td className="sticky left-0 z-10 bg-white px-2 py-3 text-center group-hover:bg-gray-50">
+                    {userActions(user, status, 'table')}
+                  </td>
                   <td className="px-4 py-3">
                     <Link
                       href={`/agent/users/${user.id}`}
@@ -314,6 +302,7 @@ export default async function UsersPage({
                     >
                       {user.display_name ?? '—'}
                     </Link>
+                    {!showTier && tierChange(user, '')}
                   </td>
                   <td className="px-4 py-3 text-gray-600">{user.email}</td>
                   <td className="px-4 py-3">{roleCell(user.role)}</td>
@@ -327,11 +316,6 @@ export default async function UsersPage({
                   <td className="px-4 py-3">{statusPill(status)}</td>
                   <td className="px-4 py-3 text-gray-600">
                     {new Date(user.created_at).toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-3">
-                    {userActions(user, status)}
-                    {/* With the Tier column hidden, keep tier assignment reachable from here. */}
-                    {!showTier && tierChange(user, '')}
                   </td>
                 </tr>
               );

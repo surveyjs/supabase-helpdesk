@@ -1,62 +1,102 @@
 'use client';
 
-import { useRef, useState, useTransition } from 'react';
-import { markAsDuplicate } from '@/lib/actions/duplicate';
+import { useEffect, useRef, useState, useTransition } from 'react';
+import { markAsDuplicate, type TicketLinkCandidate } from '@/lib/actions/duplicate';
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { TicketActionButton } from './TicketActionButton';
+import { TicketLookup, TicketLookupSummary, ticketLookupButtonClass } from './TicketLookup';
 
-export function MarkAsDuplicateForm({ ticketId }: { ticketId: number }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const formRef = useRef<HTMLFormElement>(null);
+export function MarkAsDuplicateForm({ ticket }: { ticket: TicketLinkCandidate }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const review = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [original, setOriginal] = useState<TicketLinkCandidate>();
+  const [error, setError] = useState<string>();
+  const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    if (original) review.current?.focus();
+  }, [original]);
+
+  function show() {
+    setOpen(true);
+    setOriginal(undefined);
+    setError(undefined);
+    dialog.current?.showModal();
+  }
+
+  function confirm() {
+    if (!original || pending) return;
+    setError(undefined);
+    const data = new FormData();
+    data.set('ticket_id', String(ticket.id));
+    data.set('original_ticket_id', String(original.id));
+    startTransition(async () => {
+      try {
+        const result = await markAsDuplicate(data);
+        if (result.error) {
+          setError(result.error);
+          return;
+        }
+        dialog.current?.close();
+      } catch {
+        setError('Could not mark this ticket as a duplicate. Try again.');
+      }
+    });
+  }
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="inline-flex items-center rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-        data-testid="mark-duplicate-btn"
+    <>
+      <TicketActionButton title="Mark as Duplicate" onAction={show} />
+      <Dialog
+        ref={dialog}
+        size="xl"
+        aria-labelledby="mark-duplicate-heading"
+        onCancel={(event) => { if (pending) event.preventDefault(); }}
+        onClose={() => setOpen(false)}
+        data-testid="mark-duplicate-form"
       >
-        Mark as Duplicate
-      </button>
-
-      {isOpen && (
-        <form
-          ref={formRef}
-          action={(formData) => {
-            startTransition(async () => {
-              await markAsDuplicate(formData);
-              setIsOpen(false);
-            });
-          }}
-          className="mt-2 flex items-center gap-2"
-          data-testid="mark-duplicate-form"
-        >
-          <input type="hidden" name="ticket_id" value={ticketId} />
-          <input
-            type="number"
-            name="original_ticket_id"
-            placeholder="Original ticket ID"
-            min={1}
-            required
-            className="w-40 text-xs form-input"
-            data-testid="original-ticket-id-input"
-          />
-          <button
-            type="submit"
-            disabled={isPending}
-            className="px-3 h-[36px] text-xs rounded bg-yellow-600 text-white hover:bg-yellow-700 disabled:opacity-50"
-          >
-            {isPending ? 'Marking…' : 'Confirm'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsOpen(false)}
-            className="px-3 h-[36px] text-xs text-gray-500 hover:text-gray-700"
-          >
+        <DialogHeader>
+          <DialogTitle id="mark-duplicate-heading">Mark as duplicate</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-4 text-sm">
+          <div className="rounded-md border border-gray-200 p-3">
+            <p className="mb-1 text-xs font-semibold text-gray-700">This ticket will be closed</p>
+            <TicketLookupSummary ticket={ticket} />
+          </div>
+          {original ? (
+            <div ref={review} tabIndex={-1}>
+              <div className="rounded-md border border-blue-200 bg-blue-50 p-3" data-testid="duplicate-original-ticket">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-blue-800">Original ticket</p>
+                  <button type="button" disabled={pending}
+                    aria-label="Clear original ticket"
+                    className="rounded text-xs font-medium text-blue-700 underline hover:text-blue-900 focus-visible:outline-2 focus-visible:outline-blue-600"
+                    onClick={() => {
+                      setOriginal(undefined);
+                      setError(undefined);
+                    }}>
+                    Clear
+                  </button>
+                </div>
+                <TicketLookupSummary ticket={original} />
+              </div>
+            </div>
+          ) : open && (
+            <TicketLookup ticketId={ticket.id} onSelect={setOriginal} />
+          )}
+          {error && <p role="alert" className="text-red-700">{error}</p>}
+        </DialogBody>
+        <DialogFooter>
+          <button type="button" disabled={pending} className={ticketLookupButtonClass} onClick={() => dialog.current?.close()}>
             Cancel
           </button>
-        </form>
-      )}
-    </div>
+          <button type="button" disabled={!original || pending} onClick={confirm}
+            className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50">
+            {pending ? 'Closing…' : 'Close as duplicate'}
+          </button>
+        </DialogFooter>
+      </Dialog>
+    </>
   );
 }

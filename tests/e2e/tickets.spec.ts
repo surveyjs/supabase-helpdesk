@@ -19,7 +19,7 @@ async function loginAs(page: Page, email: string, password = 'Password123') {
 
   // Retry once on transient auth failure (rate-limit / timing)
   try {
-    await expect(page).toHaveURL(/\/(agent)?$/, { timeout: 10000 });
+    await expect(page).toHaveURL(/\/(?:tickets|agent)$/, { timeout: 10000 });
   } catch {
     // Only retry if we're actually on the login page (not already logged in)
     if (page.url().includes('/login')) {
@@ -28,7 +28,7 @@ async function loginAs(page: Page, email: string, password = 'Password123') {
       await page.getByLabel('Email').fill(email);
       await page.getByLabel('Password').fill(password);
       await page.getByRole('button', { name: 'Log in' }).click();
-      await expect(page).toHaveURL(/\/(agent)?$/, { timeout: 15000 });
+      await expect(page).toHaveURL(/\/(?:tickets|agent)$/, { timeout: 15000 });
     }
   }
 
@@ -111,7 +111,6 @@ test.describe('Tickets', () => {
     await page.goto('/tickets/new');
 
     await page.getByLabel('Title').fill('E2E Test Ticket');
-    await page.getByLabel('Type').selectOption({ label: 'Issue' });
     await page.getByLabel('Urgency').selectOption('high');
     // Description field uses MarkdownEditor
     const descEditor = page.locator('[data-testid="markdown-editor"]');
@@ -145,7 +144,8 @@ test.describe('Tickets', () => {
     await expect(sidebarSurvey.locator('.sd-question[data-name="urgency"]')).toBeVisible({ timeout: 20000 });
     await expect(sidebarSurvey.locator('.sd-question[data-name="type_id"]')).toBeVisible({ timeout: 20000 });
     await expect(sidebar.getByText('Type')).toBeVisible();
-    await expect(sidebar.getByText('Issue').first()).toBeVisible();
+    // Customers don't pick a type (#145): the ticket gets the default type.
+    await expect(sidebar.getByText('Question').first()).toBeVisible();
     await expect(sidebar.getByText('Urgency')).toBeVisible();
     await expect(sidebar.getByText('High').first()).toBeVisible();
 
@@ -200,7 +200,7 @@ test.describe('Tickets', () => {
     await page.goto('/tickets');
 
     await page.getByLabel('Search tickets').fill('E2E Test');
-    await page.getByRole('button', { name: 'Search' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
 
     await expect(page.getByText('E2E Test Ticket')).toBeVisible({ timeout: 10000 });
   });
@@ -208,19 +208,21 @@ test.describe('Tickets', () => {
   test('filter by status → correct results', async ({ page }) => {
     await loginAs(page, 'alice@example.com');
     await page.goto('/tickets');
-    await expect(page.getByRole('heading', { level: 1, name: 'My Tickets' })).toBeAttached();
+    await expect(page.getByRole('heading', { level: 1, name: 'Welcome, Alice' })).toBeVisible();
+    const filters = page.getByRole('group', { name: 'Ticket filters' });
 
     // "Open" (open + pending) uses the same word as the status badges.
-    await page.getByRole('link', { name: 'Open', exact: true }).click();
+    await filters.getByRole('button', { name: 'Status', exact: true }).click();
+    await filters.getByRole('option', { name: 'Open', exact: true }).click();
     await expect(page).toHaveURL(/status=active/);
 
     // Click "Closed" filter
-    await page.getByRole('link', { name: 'Closed', exact: true }).click();
+    await filters.getByRole('button', { name: 'Status: Open', exact: true }).click();
+    await filters.getByRole('option', { name: 'Closed', exact: true }).click();
     await expect(page).toHaveURL(/status=closed/);
 
-    // Click "All" filter
-    await page.getByRole('link', { name: 'All', exact: true }).click();
-    // URL should not have status param
+    await filters.getByRole('button', { name: 'Clear All', exact: true }).click();
+    await expect(page).toHaveURL('/tickets');
   });
 
   test('ticket list has no horizontal overflow at 390px', async ({ page }) => {
@@ -228,7 +230,10 @@ test.describe('Tickets', () => {
     // Log in at desktop width (the helper waits for the desktop user menu).
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/tickets?status=active');
-    await expect(page.getByRole('link', { name: 'Open', exact: true })).toHaveAttribute('aria-current', 'page');
+    // status=active is the Status filter's "Open" choice.
+    await expect(
+      page.getByRole('group', { name: 'Ticket filters' }).getByRole('button', { name: 'Status: Open', exact: true }),
+    ).toBeVisible();
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
@@ -248,25 +253,86 @@ test.describe('Tickets', () => {
     await expect(page).toHaveURL(/\/tickets\/\d+\/e2e-test-ticket/, { timeout: 10000 });
   });
 
-  test('empty state shown for user with no tickets (Eve)', async ({ page }) => {
-    // Clean up any tickets Eve might have from parallel test suites
+  test('empty state shown for a customer who has never created a ticket', async ({ page }) => {
     const svc = createServiceRoleClient();
-    const { data: eveProfile } = await svc.from('profiles').select('id').eq('email', 'eve@example.com').single();
-    if (eveProfile) {
-      const { data: eveTickets } = await svc.from('tickets').select('id').eq('creator_id', eveProfile.id);
-      if (eveTickets && eveTickets.length > 0) {
-        const ids = eveTickets.map((t: { id: number }) => t.id);
-        await svc.from('ticket_followers').delete().in('ticket_id', ids);
-        await svc.from('posts').delete().in('ticket_id', ids);
-        await svc.from('tickets').delete().in('id', ids);
-      }
+    const email = `first-ticket-${Date.now()}@example.com`;
+    const { data, error } = await svc.auth.admin.createUser({ email, password: 'Password123', email_confirm: true });
+    if (error) throw error;
+
+    try {
+      await loginAs(page, email);
+      await page.goto('/tickets');
+      await expect(page.getByText('You haven’t created any tickets yet.', { exact: true })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Create your first ticket', exact: true })).toHaveAttribute('href', '/tickets/new');
+    } finally {
+      await svc.auth.admin.deleteUser(data.user.id);
     }
+  });
 
-    await loginAs(page, 'eve@example.com');
-    await page.goto('/tickets');
+  test('My Tickets shows previously merged requests as Closed and only links to accessible destinations', async ({ page }) => {
+    const svc = createServiceRoleClient();
+    const { data: alice } = await svc.from('profiles').select('id').eq('email', 'alice@example.com').single();
+    const { data: dave } = await svc.from('profiles').select('id').eq('email', 'dave@example.com').single();
+    const { data: type } = await svc.from('ticket_types').select('id').limit(1).single();
+    const subject = `MergedCustomerRequest${Date.now()}`;
+    const fixture = (label: string, creatorId: string, isPrivate: boolean) => ({
+      title: `${subject} ${label}`,
+      slug: `${subject.toLowerCase()}-${label}`,
+      creator_id: creatorId,
+      type_id: type!.id,
+      is_private: isPrivate,
+    });
+    const publicTarget = fixture('public-target', dave!.id, false);
+    const privateTarget = fixture('private-target', dave!.id, true);
+    const visibleSource = fixture('source-with-access', alice!.id, true);
+    const hiddenSource = fixture('source-without-access', alice!.id, true);
+    const sourceSlugs = [visibleSource.slug, hiddenSource.slug];
+    const targetSlugs = [publicTarget.slug, privateTarget.slug];
 
-    await expect(page.getByText('No tickets found')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('Create your first ticket')).toBeVisible();
+    try {
+      const { data: targets, error: targetError } = await svc.from('tickets')
+        .insert([publicTarget, privateTarget]).select('id, slug');
+      if (targetError) throw targetError;
+      const publicTargetId = targets.find(({ slug }) => slug === publicTarget.slug)!.id;
+      const privateTargetId = targets.find(({ slug }) => slug === privateTarget.slug)!.id;
+      const { error: sourceError } = await svc.from('tickets').insert([
+        { ...visibleSource, status: 'closed', merged_into_id: publicTargetId },
+        { ...hiddenSource, status: 'closed', merged_into_id: privateTargetId },
+      ]);
+      if (sourceError) throw sourceError;
+
+      await loginAs(page, 'alice@example.com');
+      const myTickets = `/tickets?status=closed&q=${subject}`;
+      await page.goto(myTickets);
+      const visibleRow = page.getByRole('link', { name: new RegExp(visibleSource.title) });
+      await expect(visibleRow).toContainText('Closed');
+      await visibleRow.click();
+      const banner = page.getByTestId('merge-banner');
+      const continueLink = banner.getByRole('link', { name: 'Continue the conversation' });
+      const message = banner.getByText(`This ticket was merged into ticket #${publicTargetId}.`);
+      await expect(message).toBeVisible();
+      await expect(continueLink).toHaveAttribute('href', `/tickets/${publicTargetId}/${publicTarget.slug}`);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      const messageBox = (await message.boundingBox())!;
+      const linkBox = (await continueLink.boundingBox())!;
+      expect(linkBox.y).toBeGreaterThanOrEqual(messageBox.y + messageBox.height);
+      expect(linkBox.x).toBeCloseTo(messageBox.x, 0);
+      expect(linkBox.width).toBeCloseTo(messageBox.width, 0);
+
+      await continueLink.click();
+      await expect(page.getByRole('heading', { name: new RegExp(publicTarget.title) })).toBeVisible();
+
+      await page.goto(myTickets);
+      const hiddenRow = page.getByRole('link', { name: new RegExp(hiddenSource.title) });
+      await expect(hiddenRow).toContainText('Closed');
+      await hiddenRow.click();
+      await expect(banner).toHaveText('This ticket was merged with another support request.');
+      await expect(banner.getByRole('link')).toHaveCount(0);
+    } finally {
+      await svc.from('tickets').delete().in('slug', sourceSlugs);
+      await svc.from('tickets').delete().in('slug', targetSlugs);
+    }
   });
 
   test('public tickets page shows only public tickets', async ({ page }) => {

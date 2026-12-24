@@ -43,6 +43,7 @@ import {
   parseTicketDetailUserTemplate,
 } from '@/lib/constants/survey-ui-config';
 import { computeTicketDetailFieldPolicy } from '@/lib/tickets/ticket-detail-policy';
+import { LICENSE_STATUS_FIELD, ticketLicenseStatus } from '@/lib/tickets/license';
 import {
   applyTemplatePolicy,
   hasVisibleQuestion,
@@ -109,7 +110,7 @@ export default async function TicketDetailPage({
       created_at, updated_at, duplicate_of_id, merged_into_id,
       creator_id, assigned_agent_id, type_id, category_id, custom_fields,
       source_article_id,
-      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id),
+      creator:profiles!tickets_creator_id_fkey(id, display_name, team_id, tier_expires_at, tier:subscription_tiers(display_name)),
       category:categories(is_private)
     `)
     .eq('id', id)
@@ -829,6 +830,13 @@ export default async function TicketDetailPage({
 
   const ticketCustomFields = (ticket.custom_fields ?? {}) as Record<string, unknown>;
   const ownerFields = isAgent ? await loadUserFields(supabase, ticket.creator_id, { staff: true }) : [];
+  const ownerLicenseField = ownerFields.find((field) => field.name === LICENSE_STATUS_FIELD);
+  const ownerLicenseValue = ownerLicenseField && formatUserFieldValue(ownerLicenseField, ownerLicenseField.value);
+  const ownerTier = Array.isArray(creator?.tier) ? creator.tier[0] : creator?.tier;
+  const ownerTierActive = ownerTier && (!creator?.tier_expires_at || Date.parse(creator.tier_expires_at) > Date.parse(nowIso));
+  const ownerLicenseStatus = ownerLicenseValue && ownerLicenseValue !== '—'
+    ? ownerLicenseValue
+    : (ownerTierActive ? ownerTier.display_name : null) ?? ticketLicenseStatus(ticketCustomFields);
   const isOwner = ticket.creator_id === user.id;
 
   // Fetch CSAT rating
@@ -1039,7 +1047,7 @@ export default async function TicketDetailPage({
               <input type="hidden" name="ticket_id" value={ticket.id} />
               <button
                 type="submit"
-                className="text-xs text-red-600 hover:text-red-800 underline"
+                className="rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-blue-600"
                 data-testid="remove-duplicate-link-btn"
               >
                 Remove duplicate link
@@ -1083,13 +1091,11 @@ export default async function TicketDetailPage({
         </div>
       )}
 
-      {isAgent && ticketHeader}
-
       {/* Two-column layout: fluid content + 400px information panel */}
       <div className="flex flex-col lg:flex-row gap-6">
         {/* LEFT: Main content area */}
         <div className="w-full flex-1 min-w-0" data-testid="ticket-main-content">
-          {!isAgent && ticketHeader}
+          {ticketHeader}
 
           {/* Thread / Notes / Logs tabs */}
           <TicketTabs
@@ -1162,6 +1168,7 @@ export default async function TicketDetailPage({
                   ticketId={ticket.id}
                   templateJson={sidebarTemplateJson}
                   initial={sidebarTemplateInitial}
+                  allowSelfAssignment={isAgent && !ticket.merged_into_id}
                   tagColors={tagColors}
                 />
               </div>
@@ -1193,8 +1200,14 @@ export default async function TicketDetailPage({
                     )}
                     {isAgent && !ticket.merged_into_id && <ChangeOwnerControl ticketId={ticket.id} />}
                   </dd>
-                  {/* The owner's user fields (#103), for agents */}
-                  {ownerFields.map((f) => (
+                  {isAgent && (ownerLicenseStatus || ownerLicenseField) && (
+                    <>
+                      <dt className="text-gray-500">{LICENSE_STATUS_FIELD}</dt>
+                      <dd className="text-gray-900" data-testid="ticket-owner-license-status">{ownerLicenseStatus ?? '—'}</dd>
+                    </>
+                  )}
+                  {/* The owner's other user fields (#103), for agents */}
+                  {ownerFields.filter((field) => field.name !== LICENSE_STATUS_FIELD).map((f) => (
                     <div key={f.id} className="contents" data-testid={`owner-field-${f.name}`}>
                       <dt className="text-gray-500">{f.name}</dt>
                       <dd className="text-gray-900">{formatUserFieldValue(f, f.value)}</dd>
@@ -1249,20 +1262,15 @@ export default async function TicketDetailPage({
               {(showTicketActions || showDeleteRow) && (
                 <section aria-labelledby="ticket-sidebar-actions" className={GROUP_SECTION}>
                   <h3 id="ticket-sidebar-actions" className={GROUP_HEADING}>Actions</h3>
-                  {showTicketActions && (
-                    <div className="col-span-2 flex flex-col gap-2">
-                      <MarkAsDuplicateForm ticket={actionTicket} />
-                      <CloneTicketButton ticketId={ticket.id} />
-                    </div>
-                  )}
-                  {showDeleteRow && (
-                    <dl className={GROUP_LIST}>
-                      <dt className="text-gray-500">Delete</dt>
-                      <dd>
-                        <DeleteTicketButton ticketId={ticket.id} />
-                      </dd>
-                    </dl>
-                  )}
+                  <div className="col-span-2 flex flex-col gap-2">
+                    {showTicketActions && (
+                      <>
+                        <MarkAsDuplicateForm ticket={actionTicket} />
+                        <CloneTicketButton ticketId={ticket.id} />
+                      </>
+                    )}
+                    {showDeleteRow && <DeleteTicketButton ticketId={ticket.id} />}
+                  </div>
                 </section>
               )}
             </div>

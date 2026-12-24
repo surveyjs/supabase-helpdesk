@@ -297,25 +297,27 @@ export async function unassignAgent(formData: FormData): Promise<void> {
   revalidatePath('/agent');
 }
 
-export async function assignToMe(formData: FormData): Promise<void> {
+export async function assignToMe(ticketId: number): Promise<{ error?: string }> {
   const { supabase, user } = await requireAgentRole();
 
-  const ticketId = Number(formData.get('ticket_id'));
+  if (!Number.isSafeInteger(ticketId) || ticketId < 1) {
+    return { error: 'Could not assign this ticket.' };
+  }
 
-  const { data: ticket } = await supabase
-    .from('tickets')
-    .select('id, slug')
-    .eq('id', ticketId)
-    .single();
-
-  if (!ticket) return;
-
-  const { error } = await supabase
+  const { data: ticket, error } = await supabase
     .from('tickets')
     .update({ assigned_agent_id: user.id })
-    .eq('id', ticketId);
+    .eq('id', ticketId)
+    .is('assigned_agent_id', null)
+    .is('merged_into_id', null)
+    .select('slug')
+    .maybeSingle();
 
-  if (error) return;
+  if (error) return { error: 'Could not assign this ticket. Try again.' };
+  if (!ticket) {
+    revalidatePath('/agent');
+    return { error: `Ticket #${ticketId} is no longer available to assign.` };
+  }
 
   await supabase.from('activity_log').insert({
     ticket_id: ticketId,
@@ -326,6 +328,7 @@ export async function assignToMe(formData: FormData): Promise<void> {
 
   revalidatePath(`/tickets/${ticketId}/${ticket.slug}`);
   revalidatePath('/agent');
+  return {};
 }
 
 export async function changeUrgency(formData: FormData): Promise<void> {

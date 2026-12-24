@@ -45,9 +45,8 @@ test.describe('Admin Setup layout', () => {
 
   test('admin can access Setup page and sees sidebar', async ({ page }) => {
     await loginAs(page, 'admin@example.com');
-    // Wait for the nav to confirm admin role is recognised
-    await expect(page.getByRole('link', { name: 'Setup' })).toBeVisible({ timeout: 10000 });
-    await gotoAdmin(page, '/admin');
+    await page.getByLabel(/^User menu for /).click();
+    await page.getByRole('menuitem', { name: 'Setup', exact: true }).click();
 
     // /admin is the setup overview, not a redirect
     await expect(page).toHaveURL(/\/admin$/, { timeout: 10000 });
@@ -107,6 +106,25 @@ test.describe('Admin Setup layout', () => {
 // ============================================================
 // SETUP OVERVIEW ACCURACY (B29, B31)
 // ============================================================
+
+test('user filters and search work together', async ({ page }) => {
+  await loginAs(page, 'admin@example.com');
+  await gotoAdmin(page, '/admin/users?role=agent&status=active');
+  const filters = page.getByRole('group', { name: 'User filters' });
+  await expect(filters.getByRole('button', { name: 'Role: Agent', exact: true })).toBeVisible();
+  await expect(filters.getByRole('button', { name: 'Status: Active', exact: true })).toBeVisible();
+  await expect(filters.getByRole('button', { name: /All Filters|Filter Presets/ })).toHaveCount(0);
+
+  await page.getByRole('searchbox', { name: 'Email or display name' }).fill('agent.smith@example.com');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page.getByRole('cell', { name: 'agent.smith@example.com', exact: true })).toBeVisible();
+  await expect(filters.getByRole('button', { name: 'Role: Agent', exact: true })).toBeVisible();
+  await expect(filters.getByRole('button', { name: 'Status: Active', exact: true })).toBeVisible();
+
+  await filters.getByRole('button', { name: 'Clear All', exact: true }).click();
+  await expect(page).toHaveURL('/admin/users?q=agent.smith%40example.com');
+  await expect(page.getByRole('searchbox', { name: 'Email or display name' })).toHaveValue('agent.smith@example.com');
+});
 
 test.describe('Admin users pagination', () => {
   // Scoped with ?q= to this run's own users so the test never depends on (or races with)
@@ -199,7 +217,6 @@ test.describe('Agent management', () => {
 
   test('admin can promote a user to agent', async ({ page }) => {
     await loginAs(page, 'admin@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toBeVisible({ timeout: 10000 });
     await gotoAdmin(page, '/admin/agents');
 
     // Search for dave by email

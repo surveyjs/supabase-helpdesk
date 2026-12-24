@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ActionContainer } from 'survey-core';
+import { ActionContainer, type IActionAppearance } from 'survey-core';
 import { SurveyThemeScope } from '@/components/features/survey/SurveyThemeScope';
 
 // Standalone SurveyJS actions generate different DOM IDs on the server and client.
@@ -11,7 +11,11 @@ const SurveyActionBar = dynamic(
   { ssr: false },
 );
 
-export function TicketActionButton({ title, onAction }: { title: string; onAction: () => void }) {
+export function TicketActionButton({ title, onAction, style = 'neutral' }: {
+  title: string;
+  onAction: () => void;
+  style?: IActionAppearance['style'];
+}) {
   const [bar] = useState(() => {
     const model = new ActionContainer();
     model.addAction({
@@ -19,7 +23,7 @@ export function TicketActionButton({ title, onAction }: { title: string; onActio
       title,
       css: 'w-full',
       innerCss: 'w-full box-border!',
-      appearance: { style: 'neutral', size: 'x-small', mode: 'secondary' },
+      appearance: { style, size: 'x-small', mode: 'secondary' },
     });
     return model;
   });

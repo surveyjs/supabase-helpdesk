@@ -88,8 +88,19 @@ test.describe('Advanced Tickets', () => {
     await expect(duplicateDialog).toBeVisible();
     const confirm = duplicateDialog.getByRole('button', { name: 'Close as duplicate' });
     await expect(confirm).toBeDisabled();
-    await duplicateDialog.getByRole('searchbox', { name: 'Find original ticket' }).fill(`#${targetTicketId}`);
-    await duplicateDialog.getByRole('button', { name: `Select ticket #${targetTicketId} as original` }).click();
+    const lookup = duplicateDialog.getByRole('searchbox', { name: 'Find original ticket' });
+    const target = duplicateDialog.getByRole('button', { name: `Select ticket #${targetTicketId} as original` });
+    await expect(lookup).toBeEmpty();
+    await expect(target).toBeVisible();
+    await expect(duplicateDialog.getByRole('button', { name: `Select ticket #${sourceTicketId} as original` })).toHaveCount(0);
+
+    await lookup.fill('no-such-original-ticket-e2e');
+    await expect(duplicateDialog.getByText('No matching tickets.')).toBeVisible();
+    await lookup.clear();
+    await expect(target).toBeVisible();
+
+    await lookup.fill(`#${targetTicketId}`);
+    await target.click();
     await expect(duplicateDialog.getByTestId('duplicate-original-ticket')).toContainText(`#${targetTicketId} · E2E Dup Original`);
     await confirm.click();
 
@@ -123,7 +134,16 @@ test.describe('Advanced Tickets', () => {
     await loginAs(page, 'admin@example.com');
     await page.goto(`/tickets/${targetTicketId}/e2e-dup-original`);
 
-    await expect(page.getByTestId('delete-ticket-btn')).toBeVisible({ timeout: 10000 });
+    const trigger = page.getByRole('button', { name: 'Delete Ticket', exact: true });
+    await trigger.click();
+    const confirmation = page.getByRole('alertdialog', { name: `Delete ticket #${targetTicketId}?` });
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation.getByTestId('delete-confirm-btn')).toHaveText('Delete ticket');
+    const cancel = confirmation.getByRole('button', { name: 'Cancel' });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(confirmation).toBeHidden();
+    await expect(trigger).toBeFocused();
   });
 
   test('non-admin does not see delete button', async ({ page }) => {

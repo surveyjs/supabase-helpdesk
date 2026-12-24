@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Model } from 'survey-core';
+import { useRouter } from 'next/navigation';
+import { ComputedUpdater, Model } from 'survey-core';
+import { assignToMe } from '@/lib/actions/agent';
 import { getDispatcher } from '@/lib/tickets/ticket-detail-dispatch';
 import {
   dispatchTicketDetailFieldChange,
@@ -18,13 +20,15 @@ export type TicketSidebarSurveyProps = {
   ticketId: string;
   templateJson: SurveyJsonDefinition;
   initial: Record<string, unknown>;
+  allowSelfAssignment?: boolean;
   /** Tag id → hex colour, used to colour the chips of the `tag_ids` tagbox. */
   tagColors?: Record<string, string>;
 };
 
 type FieldStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors }: TicketSidebarSurveyProps) {
+export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors, allowSelfAssignment }: TicketSidebarSurveyProps) {
+  const router = useRouter();
   const previousRef = useRef<Record<string, unknown>>({ ...initial });
   // The server re-renders this component with fresh `initial`/`templateJson`
   // objects on every realtime refresh. The model is keyed on the template's
@@ -55,11 +59,48 @@ export function TicketSidebarSurvey({ ticketId, templateJson, initial, tagColors
     // after-render pass of the Tags question is never missed. Like `initial`,
     // the colours are read when the model is (re)built from the template.
     if (tagColors) colorTagChips(m, 'tag_ids', tagColors);
+    if (allowSelfAssignment) {
+      // The title action reads refs only in response to a click.
+      // eslint-disable-next-line react-hooks/refs
+      m.onGetQuestionTitleActions.add((_sender, { question, actions }) => {
+        if (question.name !== 'assigned_agent_id') return;
+
+        actions.push({
+          id: 'ticket-sidebar-assign-to-me',
+          title: 'Assign to me',
+          appearance: { style: 'brand', mode: 'tertiary', size: 'x-small' },
+          visible: new ComputedUpdater(() => question.isEmpty() && !question.isReadOnly),
+          action: async () => {
+            if (question.isReadOnly || !question.isEmpty() || pendingRef.current.has(question.name)) return;
+
+            // Let the revalidated server value replace the empty selection.
+            if (focusedRef.current === question.name) focusedRef.current = null;
+            question.readOnly = true;
+            setFieldStatus((status) => ({ ...status, [question.name]: 'saving' }));
+            setGeneralError(null);
+            try {
+              const result = await assignToMe(Number(ticketId));
+              if (result.error) {
+                setFieldStatus((status) => ({ ...status, [question.name]: 'error' }));
+                setGeneralError(result.error);
+                router.refresh();
+                return;
+              }
+              setFieldStatus((status) => ({ ...status, [question.name]: 'saved' }));
+            } catch {
+              setFieldStatus((status) => ({ ...status, [question.name]: 'error' }));
+              setGeneralError('Could not assign this ticket. Try again.');
+            } finally {
+              question.readOnly = false;
+            }
+          },
+        });
+      });
+    }
     return m;
-    // Rebuilt only when the template's content changes; `initial` and
-    // `tagColors` are those of that render.
+    // `initial` and `tagColors` come from the render that builds the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [templateKey]);
+  }, [templateKey, ticketId, allowSelfAssignment, router]);
   const builtModelRef = useRef<Model | null>(null);
 
   // The focused question may hold a draft the model has not committed yet.

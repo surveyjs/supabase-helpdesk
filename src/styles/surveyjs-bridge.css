@@ -35,7 +35,7 @@
   --sjs2-color-bg-neutral-tertiary-dim: var(--color-muted);
 }
 
-.ticket-filter-control .sd-root-modern {
+:is(.ticket-filter-control, .list-filter-control) .sd-root-modern {
   background-color: transparent;
   --sjs2-layout-component-survey-box-gap-vertical: 0px;
 }
@@ -107,6 +107,13 @@
 
 .sv-scroll__scrollbar.sv-scroll__scrollbar {
   display: none;
+}
+
+/* Align the Setup matrix footers with their fields and the save button. */
+.setup-content .sd-matrixdynamic__content .sd-question__bar--footer {
+  border-top: 0;
+  padding-inline: 0;
+  align-items: flex-start;
 }
 
 /* Ticket sidebar: the "Private ticket" / "Follow this ticket" checkboxes share

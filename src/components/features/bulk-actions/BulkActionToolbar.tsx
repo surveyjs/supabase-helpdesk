@@ -1,7 +1,7 @@
 'use client';
 
-import { useId, useRef, useState, useTransition, type RefObject } from 'react';
-import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { useRef, useState, useTransition } from 'react';
+import { TicketConfirmationDialog } from '@/components/features/tickets/TicketConfirmationDialog';
 import { useBulkSelect } from './BulkSelectProvider';
 import {
   bulkChangeStatus,
@@ -25,72 +25,6 @@ interface Tag {
   color: string;
 }
 
-function BulkConfirmationDialog({
-  dialogRef,
-  count,
-  verb,
-  description,
-  isPending,
-  onConfirm,
-  confirmTestId,
-}: {
-  dialogRef: RefObject<HTMLDialogElement | null>;
-  count: number;
-  verb: 'Close' | 'Delete';
-  description: string;
-  isPending: boolean;
-  onConfirm: (formData: FormData) => void;
-  confirmTestId?: string;
-}) {
-  const id = useId();
-  const ticketLabel = count === 1 ? 'ticket' : 'tickets';
-
-  return (
-    <Dialog
-      ref={dialogRef}
-      role="alertdialog"
-      aria-labelledby={`${id}-heading`}
-      aria-describedby={`${id}-description`}
-    >
-      <form
-        action={(formData) => {
-          if (isPending || !dialogRef.current?.open) return;
-          dialogRef.current.close();
-          onConfirm(formData);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle id={`${id}-heading`}>
-            {verb} {count} {ticketLabel}?
-          </DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <p id={`${id}-description`} className="text-sm text-gray-700">
-            {description}
-          </p>
-        </DialogBody>
-        <DialogFooter>
-          <button
-            type="button"
-            onClick={() => dialogRef.current?.close()}
-            className="rounded bg-gray-100 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isPending}
-            className="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50"
-            data-testid={confirmTestId}
-          >
-            {verb} {ticketLabel}
-          </button>
-        </DialogFooter>
-      </form>
-    </Dialog>
-  );
-}
-
 export function BulkActionToolbar({
   agents,
   tags,
@@ -109,6 +43,7 @@ export function BulkActionToolbar({
   const count = selectedIds.size;
   if (count === 0) return null;
 
+  const ticketLabel = count === 1 ? 'ticket' : 'tickets';
   const ticketIdsJson = JSON.stringify(Array.from(selectedIds));
 
   function handleAction(action: (formData: FormData) => Promise<void>, formData: FormData) {
@@ -131,17 +66,17 @@ export function BulkActionToolbar({
       <button
         type="button"
         disabled={isPending}
-        className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+        className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
         data-testid="bulk-close-btn"
         aria-haspopup="dialog"
         onClick={() => closeDialogRef.current?.showModal()}
       >
         Close
       </button>
-      <BulkConfirmationDialog
+      <TicketConfirmationDialog
         dialogRef={closeDialogRef}
-        count={count}
-        verb="Close"
+        title={`Close ${count} ${ticketLabel}?`}
+        confirmLabel={`Close ${ticketLabel}`}
         description={count === 1 ? 'The selected ticket will be marked as Closed.' : 'The selected tickets will be marked as Closed.'}
         isPending={isPending}
         onConfirm={(fd) => {
@@ -193,7 +128,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('status')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-change-status-btn"
         >
           Change Status
@@ -239,7 +174,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('assign')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-assign-btn"
         >
           Assign
@@ -256,7 +191,7 @@ export function BulkActionToolbar({
         <button
           type="submit"
           disabled={isPending}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50"
           data-testid="bulk-unassign-btn"
         >
           Unassign
@@ -307,7 +242,7 @@ export function BulkActionToolbar({
           <button
             type="button"
             onClick={() => setActiveAction('addTags')}
-            className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+            className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
             data-testid="bulk-add-tags-btn"
           >
             Add Tags
@@ -359,7 +294,7 @@ export function BulkActionToolbar({
           <button
             type="button"
             onClick={() => setActiveAction('removeTags')}
-            className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+            className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
             data-testid="bulk-remove-tags-btn"
           >
             Remove Tags
@@ -405,7 +340,7 @@ export function BulkActionToolbar({
         <button
           type="button"
           onClick={() => setActiveAction('severity')}
-          className="px-3 py-1 text-xs rounded bg-gray-100 text-gray-700 hover:bg-gray-200"
+          className="px-3 py-1 text-xs rounded bg-white text-gray-700 hover:bg-gray-100"
           data-testid="bulk-set-severity-btn"
         >
           Set Severity
@@ -420,15 +355,15 @@ export function BulkActionToolbar({
             disabled={isPending}
             aria-haspopup="dialog"
             onClick={() => deleteDialogRef.current?.showModal()}
-            className="px-3 py-1 text-xs rounded bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50"
+            className="px-3 py-1 text-xs rounded bg-white text-red-700 hover:bg-red-100 disabled:opacity-50"
             data-testid="bulk-delete-btn"
           >
             Delete
           </button>
-          <BulkConfirmationDialog
+          <TicketConfirmationDialog
             dialogRef={deleteDialogRef}
-            count={count}
-            verb="Delete"
+            title={`Delete ${count} ${ticketLabel}?`}
+            confirmLabel={`Delete ${ticketLabel}`}
             description="This action cannot be undone. Closed tickets and tickets referenced by duplicates or merged tickets will be skipped."
             isPending={isPending}
             confirmTestId="bulk-delete-confirm-btn"
@@ -444,7 +379,7 @@ export function BulkActionToolbar({
       <button
         type="button"
         onClick={clearSelection}
-        className="px-3 py-1 text-xs text-gray-500 hover:text-gray-700 ml-auto"
+        className="px-3 py-1 text-xs rounded bg-white text-gray-600 hover:bg-gray-100 hover:text-gray-700 ml-auto"
         data-testid="bulk-clear-selection"
       >
         Clear selection

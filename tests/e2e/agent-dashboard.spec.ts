@@ -47,6 +47,60 @@ test.describe('Agent Dashboard', () => {
     expect(resultText).toMatch(/\d+ tickets? found/);
   });
 
+  for (const { role, email } of [
+    { role: 'agent', email: 'agent.smith@example.com' },
+    { role: 'admin', email: 'admin@example.com' },
+  ]) {
+    test(`${role} can assign an unassigned ticket to themselves from the dashboard`, async ({ page }) => {
+      const supabase = createServiceRoleClient();
+      const { data: assignee } = await supabase.from('profiles').select('id, display_name').eq('email', email).single();
+      const { data: customer } = await supabase.from('profiles').select('id').eq('email', 'alice@example.com').single();
+      const { data: type } = await supabase.from('ticket_types').select('id').limit(1).single();
+      expect(assignee).toBeTruthy();
+      const { data: ticket, error } = await supabase.from('tickets').insert({
+        title: `E2E self-assignment for ${role}`,
+        slug: `e2e-self-assignment-${role}`,
+        creator_id: customer!.id,
+        type_id: type!.id,
+        status: 'open',
+      }).select('id').single();
+      if (error) throw error;
+
+      try {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await loginAs(page, email);
+        const queue = `/agent?agent=unassigned&q=${ticket.id}`;
+        await page.goto(queue);
+        const cell = page.getByTestId(`agent-cell-${ticket.id}`);
+        const row = page.getByRole('row').filter({ has: cell });
+        const actionCell = row.getByRole('cell').last();
+        const claim = actionCell.getByRole('button', { name: 'Assign to me', exact: true });
+        const action = actionCell.locator(':scope > div');
+        await expect(cell.getByRole('button', { name: 'Assign to me', exact: true })).toHaveCount(0);
+        await expect(action).toHaveCSS('opacity', '0');
+        await claim.focus();
+        await expect(action).toHaveCSS('opacity', '1');
+        await claim.blur();
+        await expect(action).toHaveCSS('opacity', '0');
+        await row.getByRole('link', { name: `E2E self-assignment for ${role}` }).hover();
+        await expect(action).toHaveCSS('opacity', '1');
+        await claim.click();
+        await expect(page.getByText(`Ticket #${ticket.id} assigned to you.`, { exact: true })).toBeVisible();
+        await expect(cell).toHaveCount(0);
+        await expect(page).toHaveURL(queue);
+
+        await page.goto(`/agent?q=${ticket.id}`);
+        await expect(cell).toContainText(assignee!.display_name);
+        await expect(claim).toHaveCount(0);
+      } finally {
+        await supabase.from('activity_log').delete().eq('ticket_id', ticket.id);
+        await supabase.from('ticket_followers').delete().eq('ticket_id', ticket.id);
+        await supabase.from('sla_timers').delete().eq('ticket_id', ticket.id);
+        await supabase.from('tickets').delete().eq('id', ticket.id);
+      }
+    });
+  }
+
   test('Create Ticket button opens the New Ticket form (#109)', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/agent');
@@ -796,6 +850,38 @@ test.describe('Agent Ticket Detail Controls', () => {
 
     // Cleanup: unassign via service role for subsequent tests
     await admin.from('tickets').update({ assigned_agent_id: null }).eq('id', unassigned.id);
+  });
+
+  test('agent can assign themselves from the sidebar title action', async ({ page }) => {
+    const supabase = createServiceRoleClient();
+    const { data: customer } = await supabase.from('profiles').select('id').eq('email', 'alice@example.com').single();
+    const { data: type } = await supabase.from('ticket_types').select('id').limit(1).single();
+    const { data: ticket, error } = await supabase.from('tickets').insert({
+      title: 'E2E sidebar self-assignment',
+      slug: 'e2e-sidebar-self-assignment',
+      creator_id: customer!.id,
+      type_id: type!.id,
+    }).select('id, slug').single();
+    if (error) throw error;
+
+    try {
+      await loginAs(page, 'agent.smith@example.com');
+      await page.goto(`/tickets/${ticket.id}/${ticket.slug}`);
+      const assignee = page.getByTestId('ticket-sidebar-survey').locator('[data-name="assigned_agent_id"]');
+      const claim = assignee.getByRole('button', { name: 'Assign to me', exact: true });
+      await claim.click();
+      await waitForSidebarSurveyAutosave(page);
+      await expect(assignee).toContainText('Agent Smith');
+      await expect(claim).toBeHidden();
+      await page.reload();
+      await expect(assignee).toContainText('Agent Smith');
+      await expect(claim).toBeHidden();
+    } finally {
+      await supabase.from('activity_log').delete().eq('ticket_id', ticket.id);
+      await supabase.from('ticket_followers').delete().eq('ticket_id', ticket.id);
+      await supabase.from('sla_timers').delete().eq('ticket_id', ticket.id);
+      await supabase.from('tickets').delete().eq('id', ticket.id);
+    }
   });
 
   test('assigning self via the sidebar survey works', async ({ page }) => {

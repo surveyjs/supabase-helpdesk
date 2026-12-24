@@ -30,7 +30,6 @@ export function TicketLookup({
   const inputId = 'ticket-lookup-original';
 
   useEffect(() => {
-    if (!term) return;
     let stale = false;
     const timeout = setTimeout(async () => {
       try {
@@ -39,7 +38,7 @@ export function TicketLookup({
       } catch {
         if (!stale) setSearch({ query: term, results: [], error: 'Could not search tickets. Try again.' });
       }
-    }, 250);
+    }, term ? 250 : 0);
     return () => {
       clearTimeout(timeout);
       stale = true;
@@ -51,24 +50,22 @@ export function TicketLookup({
       <label htmlFor={inputId} className="mb-1.5 block font-medium">Find original ticket</label>
       <input id={inputId} type="search" className="form-input w-full" autoFocus
         placeholder="Contact, ticket ID, or subject" value={query} onChange={(event) => setQuery(event.target.value)} />
-      {term && (
-        <div className="mt-2 max-h-44 overflow-y-auto rounded-md border border-gray-200">
-          {!matches && <p role="status" className="p-3 text-gray-500">Searching…</p>}
-          {matches?.error && <p role="alert" className="p-3 text-red-700">{matches.error}</p>}
-          {matches && !matches.error && matches.results.length === 0 && (
-            <p role="status" className="p-3 text-gray-500">No matching tickets.</p>
-          )}
-          {matches?.results.map((entry) => (
-            <div key={entry.id} className="flex items-center justify-between gap-3 border-b border-gray-100 p-2.5 last:border-0">
-              <TicketLookupSummary ticket={entry} />
-              <button type="button" className={ticketLookupButtonClass}
-                aria-label={`Select ticket #${entry.id} as original`} onClick={() => onSelect(entry)}>
-                Select
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="mt-2 max-h-44 overflow-y-auto rounded-md border border-gray-200">
+        {!matches && <p role="status" className="p-3 text-gray-500">{term ? 'Searching…' : 'Loading tickets…'}</p>}
+        {matches?.error && <p role="alert" className="p-3 text-red-700">{matches.error}</p>}
+        {matches && !matches.error && matches.results.length === 0 && (
+          <p role="status" className="p-3 text-gray-500">{term ? 'No matching tickets.' : 'No tickets available to select.'}</p>
+        )}
+        {matches?.results.map((entry) => (
+          <div key={entry.id} className="flex items-center justify-between gap-3 border-b border-gray-100 p-2.5 last:border-0">
+            <TicketLookupSummary ticket={entry} />
+            <button type="button" className={ticketLookupButtonClass}
+              aria-label={`Select ticket #${entry.id} as original`} onClick={() => onSelect(entry)}>
+              Select
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

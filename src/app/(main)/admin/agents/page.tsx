@@ -1,3 +1,4 @@
+import { RoleBadge } from '@/components/ui/RoleBadge';
 import { createServiceRoleClient } from '@/lib/supabase/server';
 import {
   promoteToAgent,
@@ -51,23 +52,15 @@ export default async function AdminAgentsPage({
                   {u.display_name ?? u.email}
                 </span>
                 <span className="text-xs text-gray-500">{u.email}</span>
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                    u.role === 'admin'
-                      ? 'bg-red-100 text-red-700'
-                      : 'bg-blue-100 text-blue-700'
-                  }`}
-                >
-                  {u.role}
-                </span>
+                <RoleBadge role={u.role} />
 
                 {u.role === 'admin' && (
-                  <form action={demoteToAgent}>
+                  <form action={demoteToAgent} className="ml-auto">
                     <input type="hidden" name="user_id" value={u.id} />
                     <button
                       type="submit"
                       disabled={adminCount <= 1}
-                      className="px-2 py-1 text-xs bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-2 py-1 text-xs bg-gray-100 text-gray-700 rounded hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed"
                       title={adminCount <= 1 ? 'Cannot remove the last admin' : 'Demote to Agent'}
                     >
                       Demote to Agent
@@ -76,11 +69,11 @@ export default async function AdminAgentsPage({
                 )}
 
                 {u.role === 'agent' && (
-                  <form action={demoteToUser}>
+                  <form action={demoteToUser} className="ml-auto">
                     <input type="hidden" name="user_id" value={u.id} />
                     <button
                       type="submit"
-                      className="px-2 py-1 text-xs bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200"
+                      className="px-2 py-1 text-xs bg-gray-100 text-gray-700 rounded hover:bg-gray-200"
                     >
                       Demote to User
                     </button>
@@ -127,17 +120,11 @@ export default async function AdminAgentsPage({
                 {searchResult.display_name ?? searchResult.email}
               </span>
               <span className="text-xs text-gray-500">{searchResult.email}</span>
-              <span
-                className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                  searchResult.role === 'admin'
-                    ? 'bg-red-100 text-red-700'
-                    : searchResult.role === 'agent'
-                      ? 'bg-blue-100 text-blue-700'
-                      : 'bg-gray-100 text-gray-700'
-                }`}
-              >
-                {searchResult.role}
-              </span>
+              {searchResult.role === 'admin' || searchResult.role === 'agent' ? (
+                <RoleBadge role={searchResult.role} />
+              ) : (
+                <span className="text-sm text-gray-600">User</span>
+              )}
 
               {searchResult.role === 'user' && (
                 <>
@@ -173,11 +160,11 @@ export default async function AdminAgentsPage({
                       Promote to Admin
                     </button>
                   </form>
-                  <form action={demoteToUser}>
+                  <form action={demoteToUser} className="ml-auto">
                     <input type="hidden" name="user_id" value={searchResult.id} />
                     <button
                       type="submit"
-                      className="px-2 py-1 text-xs bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200"
+                      className="px-2 py-1 text-xs bg-gray-100 text-gray-700 rounded hover:bg-gray-200"
                     >
                       Demote to User
                     </button>

@@ -18,6 +18,7 @@ import { DisplayName } from '@/components/features/users/DisplayName';
 import { Pagination, clampPage } from '@/components/ui/Pagination';
 import { PrivateIcon } from '@/components/ui/PrivateIcon';
 import { RealtimeDashboard } from '@/components/features/agent/RealtimeDashboard';
+import { AssignToMeButton, DashboardSelfAssignment } from '@/components/features/agent/DashboardSelfAssignment';
 import { BulkSelectProvider } from '@/components/features/bulk-actions/BulkSelectProvider';
 import { TicketCheckbox, SelectAllCheckbox } from '@/components/features/bulk-actions/TicketCheckbox';
 import { BulkActionToolbar } from '@/components/features/bulk-actions/BulkActionToolbar';
@@ -187,42 +188,47 @@ export default async function AgentDashboardPage({
   const thClass = 'px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap';
 
   return (
-    <div className="xl:mx-[calc((100%_-_min(100vw,var(--container-7xl)))_/_2)] xl:w-[min(100vw,var(--container-7xl))] xl:px-6">
-      <h1 className="sr-only">Agent Dashboard</h1>
+    <DashboardSelfAssignment
+      className="xl:mx-[calc((100%_-_min(100vw,var(--container-7xl)))_/_2)] xl:w-[min(100vw,var(--container-7xl))] xl:px-6"
+      toolbar={
+        <>
+          <h1 className="sr-only">Agent Dashboard</h1>
 
-      <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4">
-        <form action="/agent" method="get" className="mb-3 flex flex-wrap gap-2 sm:flex-nowrap">
-          {Object.entries(searchParamsWithoutQuery).map(([name, value]) => (
-            <input key={name} type="hidden" name={name} value={value} />
-          ))}
-          <TicketSearchField key={search} label="Search tickets" search={search} clearHref={clearSearchHref} />
-          <button type="submit" className="h-[36px] shrink-0 rounded bg-gray-100 px-3 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600">
-            Search
-          </button>
-          <IntentPrefetchLink
-            href="/tickets/new"
-            className="inline-flex h-[36px] shrink-0 items-center whitespace-nowrap rounded bg-blue-600 px-3 text-sm text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-            data-testid="agent-create-ticket-btn"
-          >
-            Create Ticket
-          </IntentPrefetchLink>
-        </form>
+          <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4">
+            <form action="/agent" method="get" className="mb-3 flex flex-wrap gap-2 sm:flex-nowrap">
+              {Object.entries(searchParamsWithoutQuery).map(([name, value]) => (
+                <input key={name} type="hidden" name={name} value={value} />
+              ))}
+              <TicketSearchField key={search} label="Search tickets" search={search} clearHref={clearSearchHref} />
+              <button type="submit" className="h-[36px] shrink-0 rounded bg-gray-100 px-3 text-sm text-gray-700 hover:bg-gray-200 focus-visible:outline-2 focus-visible:outline-blue-600">
+                Search
+              </button>
+              <IntentPrefetchLink
+                href="/tickets/new"
+                className="inline-flex h-[36px] shrink-0 items-center whitespace-nowrap rounded bg-blue-600 px-3 text-sm text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                data-testid="agent-create-ticket-btn"
+              >
+                Create Ticket
+              </IntentPrefetchLink>
+            </form>
 
-        <ViewsAndFiltersPanel
-          agentId={user.id}
-          filterOptions={filterOptions}
-          template={surveyFilterTemplate}
-          activeViewId={activeView?.id ?? null}
-          initialData={effectiveData}
-          activeDefinition={activeDefinition}
-          aiFilterEnabled={aiFilterEnabled}
-        />
-      </div>
+            <ViewsAndFiltersPanel
+              agentId={user.id}
+              filterOptions={filterOptions}
+              template={surveyFilterTemplate}
+              activeViewId={activeView?.id ?? null}
+              initialData={effectiveData}
+              activeDefinition={activeDefinition}
+              aiFilterEnabled={aiFilterEnabled}
+            />
+          </div>
 
-      <p role="status" className="sr-only" data-testid="result-count">
-        {total} ticket{total !== 1 ? 's' : ''} found
-      </p>
-
+          <p role="status" className="sr-only" data-testid="result-count">
+            {total} ticket{total !== 1 ? 's' : ''} found
+          </p>
+        </>
+      }
+    >
       {/* Ticket List */}
       {tickets.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
@@ -274,14 +280,10 @@ export default async function AgentDashboardPage({
                       <span aria-hidden="true">·</span>
                       <ActivityTime label="Activated" at={ticket.last_user_activity_at} />
                     </div>
-                    <div className="mt-1 text-xs text-gray-500">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
                       {ticket.agent_display_name ?? 'Unassigned'}
-                      {ticket.last_agent_activity_at && (
-                        <>
-                          {' · '}
-                          <ActivityTime label="Updated" at={ticket.last_agent_activity_at} />
-                        </>
-                      )}
+                      {ticket.assigned_agent_id === null && <AssignToMeButton ticketId={ticket.id} />}
+                      {ticket.last_agent_activity_at && <ActivityTime label="Updated" at={ticket.last_agent_activity_at} />}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
                       <Badge variant="status" value={ticket.status} />
@@ -314,10 +316,13 @@ export default async function AgentDashboardPage({
                   <th scope="col" className={thClass}>Submitter</th>
                   <th scope="col" className={thClass}>Status</th>
                   {showSla && <th scope="col" className={thClass}>SLA</th>}
-                  <th scope="col" className={thClass}>Created</th>
-                  <th scope="col" className={thClass}>
+                  <th scope="col" className={thClass}>Activated</th>
+                  <th scope="col" className={`${thClass} w-[190px]`}>
                     Agent
                     <span className="block font-normal normal-case text-gray-500">Updated</span>
+                  </th>
+                  <th scope="col" className="w-px px-3 py-2">
+                    <span className="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
@@ -331,7 +336,7 @@ export default async function AgentDashboardPage({
                     : null;
                   const licenseLabel = [...new Set([tier, license].filter(Boolean))].join(' · ');
                   return (
-                    <tr key={ticket.id} className="hover:bg-gray-50">
+                    <tr key={ticket.id} className="group hover:bg-gray-50">
                       <td className="px-2 py-2 text-center">
                         <TicketCheckbox ticketId={ticket.id} />
                       </td>
@@ -407,6 +412,13 @@ export default async function AgentDashboardPage({
                           )}
                         </span>
                       </td>
+                      <td className="px-3 py-2 text-right">
+                        {ticket.assigned_agent_id === null && (
+                          <div className="group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
+                            <AssignToMeButton ticketId={ticket.id} />
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -427,7 +439,7 @@ export default async function AgentDashboardPage({
 
       {/* Realtime subscription for live dashboard updates */}
       <RealtimeDashboard />
-    </div>
+    </DashboardSelfAssignment>
   );
 }
 

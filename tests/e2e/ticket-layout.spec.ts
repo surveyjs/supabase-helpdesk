@@ -153,16 +153,26 @@ test.describe('Ticket thread layout', () => {
   });
 
   test('ticket number shows in header', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaForm(page, 'agent.smith@example.com');
     await page.goto(url);
     const id = url.split('/')[2];
     const num = page.getByRole('heading', { level: 1 }).getByTestId('ticket-number');
     await expect(num).toHaveText(`#${id}`);
     await expect(num).toBeVisible();
+    const sidebar = page.getByTestId('ticket-sidebar');
     const tabs = await page.getByRole('tab').first().boundingBox();
     const numBox = await num.boundingBox();
     expect(numBox!.y).toBeLessThan(tabs!.y);
-    await expect(page.getByTestId('ticket-sidebar').getByText(`#${id}`, { exact: true })).toHaveCount(0);
+    const titleRow = await page.getByTestId('ticket-main-content').boundingBox();
+    const sidebarBox = await sidebar.boundingBox();
+    expect(sidebarBox!.y).toBeCloseTo(titleRow!.y, 0);
+    await expect(sidebar.getByText(`#${id}`, { exact: true })).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const thread = await page.getByTestId('ticket-main-content').boundingBox();
+    const mobileSidebar = await sidebar.boundingBox();
+    expect(mobileSidebar!.y).toBeGreaterThan(thread!.y + thread!.height);
   });
 
   test('closed ticket has no delete row', async ({ page }) => {

@@ -534,19 +534,23 @@ test.describe('Admin Teams Management', () => {
   });
 });
 
-test.describe('NavBar Setup Link', () => {
-  test('admin sees Setup link in top nav', async ({ page }) => {
+test.describe('Setup in the user menu', () => {
+  test('admin sees Setup in the user menu', async ({ page }) => {
     await loginAs(page, 'admin@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('link', { name: 'Setup', exact: true })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toBeVisible();
   });
 
   test('non-admin does not see Setup link', async ({ page }) => {
     await loginAs(page, 'alice@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toHaveCount(0);
   });
 
   test('agent does not see Setup link', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
-    await expect(page.getByRole('link', { name: 'Setup' })).toHaveCount(0);
+    await page.getByLabel(/^User menu for /).click();
+    await expect(page.getByRole('menuitem', { name: 'Setup', exact: true })).toHaveCount(0);
   });
 });

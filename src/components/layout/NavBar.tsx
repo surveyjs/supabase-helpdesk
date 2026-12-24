@@ -42,10 +42,9 @@ export default async function NavBar() {
   if (isAgent) {
     navLinks.push({ href: '/agent', label: 'Dashboard' });
     navLinks.push({ href: '/reports', label: 'Reports' });
-    navLinks.push({ href: '/kb/manage', label: 'Manage Articles' });
+    navLinks.push({ href: '/kb/manage', label: 'Articles' });
   }
   if (kbVisible) navLinks.push({ href: '/help', label: 'Help Center' });
-  if (isAdmin) navLinks.push({ href: '/admin', label: 'Setup' });
 
   // Account links (user dropdown on desktop, bottom of the mobile menu)
   const userMenuLinks: { href: string; label: string }[] = [];
@@ -55,6 +54,7 @@ export default async function NavBar() {
   }
   userMenuLinks.push({ href: '/profile', label: 'Profile' });
   userMenuLinks.push({ href: '/notification-settings', label: 'Notification Settings' });
+  if (isAdmin) userMenuLinks.push({ href: '/admin', label: 'Setup' });
 
   return (
     <nav className="bg-white border-b border-gray-200 px-4 py-3 relative" aria-label="Main navigation">

@@ -5,6 +5,13 @@
       "name": "sidebar",
       "elements": [
         {
+          "type": "boolean",
+          "name": "is_private",
+          "title": "Private ticket",
+          "renderAs": "checkbox",
+          "defaultValue": true
+        },
+        {
           "type": "dropdown",
           "name": "status",
           "title": "Status",
@@ -68,13 +75,6 @@
           "title": "Tags",
           "choices": [],
           "showSelectAllItem": false
-        },
-        {
-          "type": "boolean",
-          "name": "is_private",
-          "title": "Private ticket",
-          "renderAs": "checkbox",
-          "defaultValue": true
         },
         {
           "type": "boolean",

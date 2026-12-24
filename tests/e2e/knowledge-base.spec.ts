@@ -315,14 +315,14 @@ test.describe('NavBar KB links', () => {
     await expect(page.getByRole('link', { name: 'Help Center' })).toBeVisible({ timeout: 10000 });
   });
 
-  test('Manage Articles link visible for agents', async ({ page }) => {
+  test('Articles link visible for agents', async ({ page }) => {
     await loginAs(page, 'agent.smith@example.com');
-    await expect(page.getByRole('link', { name: 'Manage Articles' })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('link', { name: 'Articles', exact: true })).toBeVisible({ timeout: 10000 });
   });
 
-  test('Manage Articles link not visible for regular users', async ({ page }) => {
+  test('Articles link not visible for regular users', async ({ page }) => {
     await loginAs(page, 'alice@example.com');
-    await expect(page.getByRole('link', { name: 'Manage Articles' })).not.toBeVisible();
+    await expect(page.getByRole('link', { name: 'Articles', exact: true })).not.toBeVisible();
   });
 });
 
@@ -362,7 +362,7 @@ test.describe('Article Management', () => {
     await loginAs(page, 'agent.smith@example.com');
     await page.goto('/kb/manage');
 
-    await expect(page.getByRole('link', { name: 'Manage Articles' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Articles', exact: true })).toHaveAttribute('aria-current', 'page');
     // Should show seed articles
     await expect(page.getByText('How to create a ticket')).toBeVisible();
     await expect(page.getByText('Understanding ticket statuses')).toBeVisible();
@@ -475,7 +475,7 @@ test.describe('Article Management', () => {
 
     // Should redirect to manage page (not the edit page)
     await expect(page).toHaveURL(/\/kb\/manage$/, { timeout: 10000 });
-    await expect(page.getByRole('link', { name: 'Manage Articles' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('link', { name: 'Articles', exact: true })).toHaveAttribute('aria-current', 'page');
 
     // Verify deletion
     const svc = createServiceRoleClient();
@@ -505,11 +505,11 @@ test.describe('KB visibility toggle', () => {
 
     // Verify page loaded (may need retry if session was lost during navigation)
     try {
-      await expect(page.getByRole('link', { name: 'Manage Articles' })).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('link', { name: 'Articles', exact: true })).toHaveAttribute('aria-current', 'page');
     } catch {
       await loginAs(page, 'admin@example.com');
       await page.goto('/kb/manage');
-      await expect(page.getByRole('link', { name: 'Manage Articles' })).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('link', { name: 'Articles', exact: true })).toHaveAttribute('aria-current', 'page');
     }
 
     await expect(page.getByText('Knowledge base visible to public')).toBeVisible({ timeout: 10000 });

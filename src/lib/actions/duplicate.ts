@@ -31,7 +31,6 @@ async function requireAgentRole() {
 export async function searchTicketLinkCandidates(currentTicketId: number, input: string): Promise<TicketLinkCandidate[]> {
   const { supabase } = await requireAgentRole();
   const search = input.trim().slice(0, 120);
-  if (!search) return [];
 
   let query = supabase.from('agent_tickets')
     .select('id, title, status, creator_display_name, creator_email, is_private')
@@ -43,7 +42,7 @@ export async function searchTicketLinkCandidates(currentTicketId: number, input:
     const id = Number(number);
     if (!Number.isSafeInteger(id) || id < 1) return [];
     query = query.eq('id', id);
-  } else {
+  } else if (search) {
     const pattern = JSON.stringify(`%${search}%`);
     query = query.or(`title.ilike.${pattern},creator_display_name.ilike.${pattern},creator_email.ilike.${pattern}`);
   }
